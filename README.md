@@ -1,9 +1,8 @@
 # bb-plugin-quick-actions
 
-Quick Actions puts a few suggested next messages above the bb composer once the
-agent finishes a turn. Each suggestion is a concrete reaction to the agent's
-last reply: pick one of the options it listed, approve its proposed next step,
-or answer its question.
+Quick Actions puts three suggested replies above the bb composer once the agent
+finishes a turn: the messages you were most likely about to type next, such as
+"yes, add both tests" or "add the zod validation first".
 
 - **Click** a suggestion to send it right away.
 - **Hold ⌘** (Ctrl on Linux and Windows) and click to put the text into the
@@ -21,9 +20,15 @@ come back for the next reply.
 
 When a thread's composer is on screen and the thread is idle, the frontend asks
 the plugin backend for suggestions. The backend reads the thread's latest agent
-reply (and your last message for its language), asks a Claude model through the
-`claude` CLI for up to four follow-ups, and caches the result per thread, keyed
-by a hash of the reply. Threads you never open cost nothing.
+reply and the user's last three messages, and asks a Claude model through the
+`claude` CLI to predict what the user would type next, in their own language
+and tone. The prompt follows the approach of
+[Qwen Code's follow-up suggestions](https://github.com/QwenLM/qwen-code)
+(itself modelled on Claude Code's prompt suggestions). Results are cached per
+thread, keyed by the reply and the prompt version. Threads you never open cost
+nothing.
+
+![Suggestions above the composer](screenshots/suggestions.png)
 
 ## Settings
 

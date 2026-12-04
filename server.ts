@@ -39,12 +39,17 @@ const INHERITED_SESSION_VARIABLES = [
 ];
 
 const SYSTEM_PROMPT =
-  "You suggest the user's next message in a chat with a coding agent. Reply with only a JSON array of strings.";
+  "You suggest the user's next message in a chat with a coding agent. Reply with only the requested JSON.";
 
 /** Longest agent reply and user prompt passed to the model, in characters. */
 const MAX_REPLY_CHARS = 8_000;
 const MAX_PROMPT_CHARS = 2_000;
-const MAX_SUGGESTION_CHARS = 140;
+/** Hard cap; the prompt asks for far less. Longer items are dropped. */
+const MAX_SUGGESTION_CHARS = 90;
+/** How many of the user's latest messages show the model their style. */
+const USER_MESSAGES_FOR_STYLE = 3;
+/** Bump when the prompt changes so cached suggestions are regenerated. */
+const PROMPT_VERSION = "7";
 const MEMORY_CACHE_SIZE = 300;
 
 interface RunResult {
@@ -89,27 +94,42 @@ function clip(text: string, max: number): string {
 
 export function buildPrompt(args: {
   reply: string;
-  userPrompt: string | null;
+  userMessages: readonly string[];
   title: string | null;
   count: number;
 }): string {
+  // Approach after Qwen Code's follow-up suggestions (Apache-2.0), which model
+  // Claude Code's prompt suggestions: predict what the user would type next,
+  // in their own words, instead of what an assistant thinks they should do.
   const parts = [
-    `Below is the latest reply of a coding agent to its user${args.title ? ` in a conversation titled "${args.title}"` : ""}.`,
-    `Write up to ${args.count} short messages the user is most likely to send next, each a direct, actionable reaction to that reply.`,
+    `Predict the ${args.count} messages this user would most naturally type next in their chat with a coding agent${args.title ? ` (conversation: "${args.title}")` : ""}.`,
+    "",
+    "First read the END of the agent's latest reply: that is where it offers options, proposes a next step, asks a question or leaves something open. Then read the user's recent messages to see what they are after and how they write.",
+    "",
+    "Your job is to predict what THEY would type, not what you think they should do. The test: would they think \"I was just about to type that\"?",
+    "",
+    "Typical cases:",
+    "- The agent offers options → the options they would pick, each as its own suggestion (\"go with option B\", \"do both\").",
+    "- The agent proposes a next step or asks whether to continue → \"yes, do it\" or the step itself (\"update the comment\").",
+    "- The task is done → the obvious follow-up (\"commit this\", \"try it in the browser\", \"push it\").",
+    "- The agent reports a problem or a gap → \"fix that\" with what to fix.",
     "",
     "Rules:",
-    "- Each one is a complete instruction to the agent, written as the user (imperative, e.g. \"Clone the Owen repos and tell me what needs work\").",
-    "- Act on what the reply offers, proposes, asks or leaves open: pick an option it lists, approve its proposed next step, answer its question, ask it to fix what it found.",
-    "- Be specific: name the concrete files, repos, options or items from the reply instead of saying \"it\" or \"that\".",
-    `- At most ${MAX_SUGGESTION_CHARS} characters each, ideally under 70. No numbering, no quotes inside, no trailing period.`,
-    "- Write in the language the user writes in (see their last message); if unknown, use the reply's language.",
-    "- Each suggestion must be different in intent. Order them by likelihood.",
-    "- If nothing sensible follows (e.g. a plain greeting or a finished task with nothing left), return fewer items or [].",
+    "- Write exactly like this user writes: same language, tone, casing and brevity. Mostly 2 to 8 words, one short sentence, never more than 80 characters.",
+    "- Be specific where it helps (\"run the tests\" beats \"continue\"), but do not cram details in; the agent has the context.",
+    "- Never: praise or thanks (\"looks good\"), AI voice (\"Let me…\", \"I'll…\"), new ideas the conversation did not raise, several sentences, explanations.",
+    "- The suggestions must differ in intent. Most likely first.",
+    "- If the next step is not obvious (e.g. after an error or a misunderstanding), return fewer suggestions or none.",
+    "- Language: the language the user's messages are written in (the language of their words, not a language they ask for).",
     "",
-    'Reply with only a JSON array of strings, e.g. ["…", "…"].',
+    'Reply with only a JSON object: {"language": "<user\'s language>", "suggestions": ["…", "…"]}.',
   ];
-  if (args.userPrompt) {
-    parts.push("", "<user_last_message>", args.userPrompt, "</user_last_message>");
+  if (args.userMessages.length > 0) {
+    parts.push("", "<user_recent_messages>");
+    for (const message of args.userMessages) {
+      parts.push("<message>", message, "</message>");
+    }
+    parts.push("</user_recent_messages>");
   }
   parts.push("", "<agent_reply>", args.reply, "</agent_reply>");
   return parts.join("\n");
@@ -138,7 +158,7 @@ export function parseSuggestions(raw: string, count: number): string[] {
       .replace(/^["'„“]+|["'“”]+$/g, "")
       .replace(/\.$/, "")
       .trim();
-    if (text === "" || text.length > MAX_SUGGESTION_CHARS * 1.5) continue;
+    if (text === "" || text.length > MAX_SUGGESTION_CHARS) continue;
     const dedupeKey = text.toLowerCase();
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
@@ -261,18 +281,40 @@ export default async function plugin(bb: BbPluginApi) {
     return null;
   }
 
-  async function latestUserPrompt(threadId: string): Promise<string | null> {
+  /**
+   * The user's last few messages, oldest first, to match their language and
+   * style. Read from the thread's turn requests: unlike prompt history, they
+   * include the message that started the thread.
+   */
+  async function recentUserMessages(threadId: string): Promise<string[]> {
     try {
-      const history = await bb.sdk.threads.promptHistory({ threadId, limit: "1" });
-      const entry = history[0];
-      if (!entry) return null;
-      const text = entry.input
-        .map((part) => (part.type === "text" ? part.text : ""))
-        .join("\n")
-        .trim();
-      return text === "" ? null : clip(text, MAX_PROMPT_CHARS);
-    } catch {
-      return null;
+      const events = await bb.sdk.threads.events.list({
+        threadId,
+        types: ["client/turn/requested"],
+        order: "desc",
+        limit: "20",
+      });
+      const messages: string[] = [];
+      for (const event of events) {
+        const data = event.data as {
+          initiator?: unknown;
+          input?: readonly { type?: unknown; text?: unknown }[];
+        };
+        if (data.initiator !== "user" || !Array.isArray(data.input)) continue;
+        const text = data.input
+          .map((part) => (part.type === "text" && typeof part.text === "string" ? part.text : ""))
+          .join("\n")
+          .trim();
+        if (text === "") continue;
+        messages.push(clip(text, MAX_PROMPT_CHARS));
+        if (messages.length >= USER_MESSAGES_FOR_STYLE) break;
+      }
+      return messages.reverse();
+    } catch (error) {
+      bb.log.warn(
+        `${threadId}: could not read user messages: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     }
   }
 
@@ -290,7 +332,10 @@ export default async function plugin(bb: BbPluginApi) {
     const { output } = await bb.sdk.threads.output({ threadId });
     const reply = output?.trim() ?? "";
     if (reply === "") return { key: null, suggestions: [] };
-    const key = createHash("sha256").update(reply).digest("hex").slice(0, 24);
+    const key = createHash("sha256")
+      .update(`${PROMPT_VERSION}\n${count}\n${model}\n${reply}`)
+      .digest("hex")
+      .slice(0, 24);
 
     const hit = await cached(threadId);
     if (hit && hit.key === key) return hit;
@@ -301,13 +346,13 @@ export default async function plugin(bb: BbPluginApi) {
 
     const work = (async (): Promise<SuggestionsResult> => {
       const startedAt = Date.now();
-      const [userPrompt, title] = await Promise.all([
-        latestUserPrompt(threadId),
+      const [userMessages, title] = await Promise.all([
+        recentUserMessages(threadId),
         threadTitle(threadId),
       ]);
       const prompt = buildPrompt({
         reply: clip(reply, MAX_REPLY_CHARS),
-        userPrompt,
+        userMessages,
         title,
         count,
       });

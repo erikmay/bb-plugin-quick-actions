@@ -1,17 +1,31 @@
-Quick Actions suggests what to say next. When the agent finishes a turn, a row
-of short follow-ups appears above the composer, each one a concrete reaction to
-the agent's last reply: choose an option it offered, approve the step it
-proposed, or answer its question.
+When the agent finishes a turn, three short replies appear above the composer:
+the messages you were most likely about to type. They come from the end of the
+agent's reply, where it offers options, proposes a next step or asks a
+question, so they read like "yes, add both tests" or "add the zod validation
+first".
 
 ## What you get
 
-- One click sends a suggestion.
-- Hold ⌘ (Ctrl elsewhere) and click to put it into the composer and edit it first.
-- ⌃⇧1–⌃⇧4 send a suggestion from the keyboard on macOS.
-- Suggestions follow the language you write in.
+- Click a suggestion to send it right away. Whatever you are typing stays in
+  the composer.
+- Hold ⌘ (Ctrl on Linux and Windows) and click to put the text into the
+  composer instead, so you can edit it first.
+- On macOS, ⌃⇧1, ⌃⇧2 and ⌃⇧3 send a suggestion from the keyboard.
+- Hover a suggestion to read all of it.
+- Suggestions follow the language and tone of your own messages, and hide
+  while the agent works and after you send something.
 
 ## How it works
 
-The plugin asks a Claude model through the Claude Code CLI on your bb server,
-only for threads you open, and caches the answer per reply. Point it at the
-Account Pooler or use the machine's own Claude login.
+The plugin reads the agent's latest reply and your last three messages, and
+asks a Claude model (Claude Haiku 5.5 by default) for the next messages
+through the Claude Code CLI on your bb server. It only runs for threads you
+open and remembers the answer for each reply, so reopening a thread costs
+nothing.
+
+## Requirements
+
+- The Claude Code CLI (`claude`) on the bb server machine.
+- A Claude login for it: the machine's own login, or a route such as bb's
+  Account Pooler, set in the plugin settings. Each new agent reply uses one
+  small request from that account.

@@ -212,11 +212,14 @@ interface Expansion {
   /** Horizontal shift from the chip's slot, ≤ 0, so the chip stays in the row. */
   offset: number;
   width: number;
+  /** The text is wider than the row: wrap it and grow the chip upwards. */
+  multiline: boolean;
 }
 
 /**
  * Size a chip to its full text, shifted left as far as needed (never past the
- * row's left edge) so it stays inside the composer's width.
+ * row's left edge) so it stays inside the composer's width. Text that does
+ * not fit on one line at the row's width wraps instead.
  */
 function measureExpansion(button: HTMLButtonElement): Expansion | null {
   const slot = button.parentElement;
@@ -226,9 +229,10 @@ function measureExpansion(button: HTMLButtonElement): Expansion | null {
   const rowBox = row.getBoundingClientRect();
   const slotBox = slot.getBoundingClientRect();
   const chrome = button.getBoundingClientRect().width - label.clientWidth;
-  const width = Math.min(rowBox.width, Math.ceil(label.scrollWidth + chrome + 1));
+  const needed = Math.ceil(label.scrollWidth + chrome + 1);
+  const width = Math.min(rowBox.width, needed);
   const left = Math.max(rowBox.left, Math.min(slotBox.left, rowBox.right - width));
-  return { offset: left - slotBox.left, width };
+  return { offset: left - slotBox.left, width, multiline: needed > rowBox.width };
 }
 
 function SuggestionChip({
@@ -246,25 +250,27 @@ function SuggestionChip({
   const expand = (event: { currentTarget: HTMLButtonElement }) =>
     setExpansion(measureExpansion(event.currentTarget));
   const collapse = () => setExpansion(null);
+  const multiline = expansion?.multiline === true;
 
   const icon = insertMode ? "ArrowDown" : "ArrowUp";
+  // 1px border + 3px padding + 24px icon = 32px for one line of text.
   const chipClass =
-    "inline-flex h-8 items-center gap-2 rounded-full border border-border bg-background pl-1 pr-3.5 text-[13px] leading-none text-foreground shadow-sm";
+    "inline-flex min-h-8 items-start gap-2 border border-border bg-background py-[3px] pl-[3px] pr-3.5 text-[13px] text-foreground shadow-sm";
   const iconBubble = (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
       <Icon name={icon} className="size-4 [&_*]:stroke-[2.75]" aria-hidden />
     </span>
   );
+  const labelClass = "min-w-0 py-0.5 leading-5";
   return (
     <div className="relative min-w-0 max-w-[18rem] shrink">
       {/* Layout placeholder: holds the chip's collapsed size in the row. */}
-      <div aria-hidden className={cn(chipClass, "invisible max-w-full")}>
+      <div aria-hidden className={cn(chipClass, "invisible max-w-full rounded-full")}>
         {iconBubble}
-        <span className="truncate">{text}</span>
+        <span className={cn(labelClass, "truncate")}>{text}</span>
       </div>
       <button
         type="button"
-        title={insertMode ? "Put into the composer" : "Send"}
         aria-label={`${insertMode ? "Put into the composer" : "Send"}: ${text}`}
         onMouseDown={(event) => event.preventDefault()}
         onMouseEnter={expand}
@@ -281,18 +287,23 @@ function SuggestionChip({
         }
         className={cn(
           chipClass,
-          "absolute left-0 top-0 w-max max-w-full cursor-pointer transition-colors",
+          // Anchored at the bottom so a wrapped chip grows upwards, away from the composer.
+          "absolute bottom-0 left-0 w-max max-w-full cursor-pointer text-left transition-colors",
+          multiline ? "rounded-2xl" : "rounded-full",
           expansion && "z-20 bg-accent",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
         {iconBubble}
-        <span data-label className="truncate">
+        <span
+          data-label
+          className={cn(labelClass, multiline ? "whitespace-normal break-words" : "truncate")}
+        >
           {text}
         </span>
       </button>
       {insertMode && !expansion && shortcutLabel(index) ? (
-        <span className="pointer-events-none absolute -top-3 right-2 z-30 rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground shadow-sm">
+        <span className="pointer-events-none absolute -top-3 right-2 z-10 rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground shadow-sm">
           {shortcutLabel(index)}
         </span>
       ) : null}

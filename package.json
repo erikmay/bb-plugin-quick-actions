@@ -6,7 +6,8 @@
     "bb-plugin",
     "composer",
     "suggestions",
-    "quick-actions",
+    "follow-up",
+    "quick-replies",
     "claude"
   ],
   "engines": {
@@ -15,7 +16,7 @@
   },
   "bb": {
     "name": "Quick Actions",
-    "description": "Suggests actionable follow-ups to the agent's last reply above the composer. Click to send, hold ⌘ to edit first.",
+    "description": "Get one-click replies to the agent's last message above the composer. Click to send, hold ⌘ to edit first.",
     "branding": {
       "icon": "Zap"
     },
@@ -23,7 +24,11 @@
     "app": "./app.tsx"
   },
   "bbMarketplace": {
-    "category": "thread-content"
+    "category": "thread-content",
+    "screenshots": [
+      "./screenshots/suggestions.png",
+      "./screenshots/edit-first.png"
+    ]
   },
   "dependencies": {
     "zod": "^4.6.5"
