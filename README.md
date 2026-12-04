@@ -156,7 +156,10 @@ Test changes without creating threads on your real bb:
   `http://127.0.0.1:47786` with its own data directory (`~/.bb-sandbox`) and
   installs this plugin into it. `scripts/sandbox.sh install` reinstalls after
   a change, `scripts/sandbox.sh bb <command>` runs bb commands against it, and
-  `scripts/sandbox.sh stop` stops it.
+  `scripts/sandbox.sh stop` stops it. Started from inside a bb thread, the
+  test bb uses your real bb's Account Pooler: its agents answer with your
+  real accounts, and the script points the plugin's own `claude` call at the
+  same pool.
 
 Install into your real bb only for the release:
 
