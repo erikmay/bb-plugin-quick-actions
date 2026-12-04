@@ -1,13 +1,14 @@
 # Quick Actions
 
-Get one-click replies to the agent's last message above the composer. Click to send, hold ⌘ to edit first.
+Get one-click replies and a Ship button above the composer. Click to send, hold ⌘ to edit first.
 
 ![Three suggested replies above the bb composer](screenshots/suggestions.png)
 
 When the agent finishes a turn, three short replies appear above the composer:
 the messages you were most likely about to type next, such as "yes, add both
 tests" or "add the zod validation first". They follow the language and tone of
-your own messages.
+your own messages. Whenever something can go live, a rainbow **Ship** chip
+leads the row.
 
 ## What you get
 
@@ -20,6 +21,12 @@ your own messages.
   fit on one line.
 - **Out of the way:** suggestions hide while the agent works and after you
   send anything, and come back for the next reply.
+- **Ship:** appears when the agent says finished work only waits for your
+  go-ahead (push, merge, deploy, release, publish …), or when the thread's git
+  workspace has changes that are not on origin yet. One click sends it with a
+  short launch animation; ⌘-click puts the prompt into the composer.
+
+![Clicking Ship: the chip fills with a rainbow, the rocket lifts off and sparks fly](screenshots/ship.gif)
 
 ![Holding ⌘ switches the chips to edit-first and shows their shortcuts](screenshots/edit-first.png)
 
@@ -29,6 +36,8 @@ your own messages.
 - The Claude Code CLI (`claude`) on the bb server machine, with a Claude
   login: the machine's own, or a route such as bb's Account Pooler (see
   Settings). Each new agent reply you open uses one small request.
+- Ship needs nothing extra: the "ready to go live" check is part of the
+  same request, and git changes come from bb's built-in git plugin.
 
 ## Install
 
@@ -56,6 +65,9 @@ through the Account Pooler instead, set `baseUrl` and `authToken`:
 | `claudePath` | `claude` | The Claude Code executable on the bb server |
 | `baseUrl` | empty | Optional `ANTHROPIC_BASE_URL`, e.g. the Account Pooler route |
 | `authToken` | – | Optional `ANTHROPIC_AUTH_TOKEN` for that base URL (secret) |
+| `ship` | `true` | Show the Ship chip when something can go live |
+| `shipLivePrompt` | empty | Message Ship sends when the agent offered to go live. Empty uses the built-in prompt |
+| `shipPrompt` | empty | Message Ship sends for git changes; `{branch}` becomes the default branch. Empty uses the built-in prompt |
 
 Settings are read when the plugin loads; reload it after a change.
 
@@ -75,6 +87,38 @@ words rather than what an assistant thinks they should do.
 Results are cached per thread, keyed by the reply and the prompt version.
 Threads you never open cost nothing.
 
+### Ship
+
+Ship appears in two cases, the first one winning:
+
+1. **The agent offers to go live.** Along with the suggestions, the model
+   decides whether the reply says finished work only waits for a go-ahead
+   (it asks whether to push, merge, deploy, release, publish or tag). Ship
+   then sends:
+
+       Ship it: bring the work from this thread live now, the way you proposed
+       (for example push, merge, release, publish or deploy). Run the checks
+       that belong to it first and stop if one fails. Then tell me in one or
+       two sentences what went live and where.
+
+2. **Git changes.** The thread environment's git status (from bb's built-in
+   git plugin, `bb--git`) shows uncommitted changes or commits that are not
+   on `origin/<default branch>` yet. Ship then sends:
+
+       Ship this thread's work to origin/{branch}:
+
+       1. Commit any uncommitted changes with a clear message.
+       2. Fetch origin and rebase onto the latest origin/{branch}. Resolve
+          trivial conflicts yourself; if a conflict is substantive, stop and
+          ask me first.
+       3. Run the project's tests and checks. Push only when they pass, or
+          when a failing check fails the same way on origin/{branch} without
+          these changes.
+       4. Push to origin/{branch}, then tell me in one or two sentences what
+          shipped.
+
+With "reduce motion" turned on, Ship sends without the animation.
+
 ## CLI
 
     bb quick-actions suggest [thread-id] [--json]
@@ -87,6 +131,8 @@ id defaults to the current one. Failures are in `bb plugin logs quick-actions`.
 - On Linux and Windows, bb's own "jump to thread" commands use
   Ctrl+Shift+digit, so the keyboard shortcuts stay unbound there. Bind
   "Send quick action N" in Settings → Keyboard.
+- The default ship prompt pushes straight to the default branch. For a pull
+  request workflow, set `shipPrompt` to your own prompt.
 - Built on bb's experimental composer APIs, which may change.
 
 ## Development

@@ -16,6 +16,8 @@ const suggestionsSchema = z.object({
   /** Hash of the agent reply the suggestions answer; null when there is none. */
   key: z.string().nullable(),
   suggestions: z.array(z.string()),
+  /** The reply has finished work ready to go live that only waits for a go-ahead. */
+  ship: z.boolean(),
 });
 export type SuggestionsResult = z.infer<typeof suggestionsSchema>;
 
@@ -23,6 +25,17 @@ export const rpcContract = defineRpcContract({
   suggestions_get: {
     input: z.object({ threadId: z.string().min(1).max(200) }),
     output: suggestionsSchema,
+  },
+  ship_config_get: {
+    input: z.object({}),
+    output: z.object({
+      /** Show the Ship chip when something can go live. */
+      enabled: z.boolean(),
+      /** Custom git ship prompt ({branch} = default branch); empty uses the built-in one. */
+      prompt: z.string(),
+      /** Custom prompt for work the agent says is ready to go live; empty uses the built-in one. */
+      livePrompt: z.string(),
+    }),
   },
 });
 
@@ -49,7 +62,7 @@ const MAX_SUGGESTION_CHARS = 90;
 /** How many of the user's latest messages show the model their style. */
 const USER_MESSAGES_FOR_STYLE = 3;
 /** Bump when the prompt changes so cached suggestions are regenerated. */
-const PROMPT_VERSION = "7";
+const PROMPT_VERSION = "8";
 const MEMORY_CACHE_SIZE = 300;
 
 interface RunResult {
@@ -122,7 +135,12 @@ export function buildPrompt(args: {
     "- If the next step is not obvious (e.g. after an error or a misunderstanding), return fewer suggestions or none.",
     "- Language: the language the user's messages are written in (the language of their words, not a language they ask for).",
     "",
-    'Reply with only a JSON object: {"language": "<user\'s language>", "suggestions": ["…", "…"]}.',
+    "Also decide `ship`, which shows a Ship button that tells the agent to bring the work live:",
+    "- true only when the reply says finished work is ready to go live and just waits for the user's go-ahead: it asks whether to commit and push, merge, deploy, release, publish, tag or roll out, or says it is ready to ship.",
+    "- false when the work is unfinished, the reply reports failures or open questions about the change, everything is already live, or nothing in the conversation can go live.",
+    "- When ship is true, leave out plain go-ahead suggestions (\"yes, ship it\", \"publish it\"); the Ship button covers them. Keep suggestions that change what goes live or do something else first.",
+    "",
+    'Reply with only a JSON object: {"language": "<user\'s language>", "ship": true|false, "suggestions": ["…", "…"]}.',
   ];
   if (args.userMessages.length > 0) {
     parts.push("", "<user_recent_messages>");
@@ -168,9 +186,23 @@ export function parseSuggestions(raw: string, count: number): string[] {
   return result;
 }
 
+/** Whether the model marked the reply as ready to ship; false when unclear. */
+export function parseShip(raw: string): boolean {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return false;
+  try {
+    const value = JSON.parse(raw.slice(start, end + 1)) as { ship?: unknown };
+    return value.ship === true;
+  } catch {
+    return false;
+  }
+}
+
 interface CacheEntry {
   key: string;
   suggestions: string[];
+  ship: boolean;
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -208,9 +240,40 @@ export default async function plugin(bb: BbPluginApi) {
         "Optional ANTHROPIC_AUTH_TOKEN sent to the base URL, such as an Account Pooler machine token.",
       secret: true,
     },
+    ship: {
+      type: "boolean",
+      label: "Ship button",
+      description:
+        "Lead the quick actions with a Ship chip when something can go live: the agent says finished work is ready (push, deploy, release, publish …), or the thread's git workspace has changes that are not on origin yet.",
+      default: true,
+    },
+    shipLivePrompt: {
+      type: "string",
+      label: "Ship prompt",
+      description:
+        "The message Ship sends when the agent says work is ready to go live. Empty uses the built-in prompt (go live the way the agent proposed, checks first).",
+      experimental_multiline: true,
+      default: "",
+    },
+    shipPrompt: {
+      type: "string",
+      label: "Ship prompt for git changes",
+      description:
+        "The message Ship sends for uncommitted or unpushed changes the agent did not offer to ship itself. {branch} becomes the default branch. Empty uses the built-in prompt (commit, rebase, test, push).",
+      experimental_multiline: true,
+      default: "",
+    },
   });
-  const { model, claudePath, baseUrl, authToken, count: rawCount } =
-    await settings.get();
+  const {
+    model,
+    claudePath,
+    baseUrl,
+    authToken,
+    count: rawCount,
+    ship,
+    shipPrompt,
+    shipLivePrompt,
+  } = await settings.get();
   const count = Math.min(
     MAX_SUGGESTIONS,
     Math.max(1, Math.round(Number(rawCount) || 3)),
@@ -274,7 +337,12 @@ export default async function plugin(bb: BbPluginApi) {
     const hit = memory.get(threadId);
     if (hit) return hit;
     const stored = await bb.storage.kv.get<CacheEntry>(kvKey(threadId));
-    if (stored && typeof stored.key === "string" && Array.isArray(stored.suggestions)) {
+    if (
+      stored &&
+      typeof stored.key === "string" &&
+      Array.isArray(stored.suggestions) &&
+      typeof stored.ship === "boolean"
+    ) {
       remember(threadId, stored);
       return stored;
     }
@@ -331,7 +399,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function generate(threadId: string): Promise<SuggestionsResult> {
     const { output } = await bb.sdk.threads.output({ threadId });
     const reply = output?.trim() ?? "";
-    if (reply === "") return { key: null, suggestions: [] };
+    if (reply === "") return { key: null, suggestions: [], ship: false };
     const key = createHash("sha256")
       .update(`${PROMPT_VERSION}\n${count}\n${model}\n${reply}`)
       .digest("hex")
@@ -358,11 +426,11 @@ export default async function plugin(bb: BbPluginApi) {
       });
       const raw = await complete(prompt, AbortSignal.timeout(45_000));
       const suggestions = parseSuggestions(raw, count);
-      const entry: CacheEntry = { key, suggestions };
+      const entry: CacheEntry = { key, suggestions, ship: parseShip(raw) };
       remember(threadId, entry);
       await bb.storage.kv.set(kvKey(threadId), entry);
       bb.log.info(
-        `${threadId}: ${suggestions.length} suggestions in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
+        `${threadId}: ${suggestions.length} suggestions${entry.ship ? " + ship" : ""} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
       );
       return entry;
     })();
@@ -381,6 +449,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     suggestions_get: ({ threadId }) => generate(threadId),
+    ship_config_get: () => ({ enabled: ship, prompt: shipPrompt, livePrompt: shipLivePrompt }),
   });
 
   bb.events.on("thread.deleted", ({ thread }) => {
@@ -421,10 +490,12 @@ export default async function plugin(bb: BbPluginApi) {
         }
         return {
           exitCode: 0,
-          stdout:
-            result.suggestions.length === 0
-              ? "No suggestions for the latest reply."
-              : result.suggestions.map((text, index) => `${index + 1}. ${text}`).join("\n"),
+          stdout: [
+            ...(result.ship ? ["Ship: ready to go live"] : []),
+            ...(result.suggestions.length === 0
+              ? ["No suggestions for the latest reply."]
+              : result.suggestions.map((text, index) => `${index + 1}. ${text}`)),
+          ].join("\n"),
         };
       } catch (error) {
         return {

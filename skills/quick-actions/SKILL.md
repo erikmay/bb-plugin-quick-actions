@@ -10,11 +10,18 @@ thread's composer, generated from the thread's latest agent reply.
 
 - `bb quick-actions suggest [thread-id] [--json]` prints the suggestions for a
   thread (defaults to the current thread). It generates them when the cached
-  ones belong to an older reply. `--json` prints `{ key, suggestions }`;
+  ones belong to an older reply. `--json` prints `{ key, suggestions, ship }`;
   `key` is null when the thread has no agent reply.
 - Generation runs `claude --print` on the bb server with the plugin's settings
   (`bb plugin config quick-actions`). "Not logged in" means `baseUrl`/`authToken`
   are missing or wrong; reload the plugin after changing settings.
 - Errors are in `bb plugin logs quick-actions`.
+
+- The Ship chip (first in the row) appears when the suggestion result has
+  `ship: true` (the reply offers to push, deploy, release …; `--json` shows
+  it), or when the thread environment's git status
+  (`bb git status <environment-id> --merge-base-branch origin/<default>`)
+  shows uncommitted or unpushed changes. Settings `ship`, `shipLivePrompt`,
+  `shipPrompt` (`{branch}` = default branch; empty = built-in prompts).
 
 Do not send a suggestion on the user's behalf; they choose in the UI.

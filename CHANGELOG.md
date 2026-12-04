@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 - 2026-12-04
+
+- Ship chip: whenever something can go live, a rainbow Ship chip leads the
+  quick actions. It appears when the agent says finished work only waits for
+  a go-ahead (push, merge, deploy, release, publish), decided in the same
+  request as the suggestions, or when the thread's git workspace has changes
+  that are not on origin yet. A click sends the go-ahead with a launch
+  animation; ⌘-click puts the prompt into the composer. New settings `ship`,
+  `shipLivePrompt` and `shipPrompt`.
+
 ## 0.1.1 - 2026-12-04
 
 - README in the shared plugin schema; edit-first screenshot in light mode.

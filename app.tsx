@@ -4,6 +4,7 @@
 // messages for the latest agent reply. Clicking a chip sends it right away;
 // holding ⌘ (Ctrl off macOS) switches the chips to "put into the composer".
 // Control+Shift+1…4 send suggestion 1…4 from the keyboard (macOS default).
+// When the workspace has changes to ship, a Ship chip leads the row (ship.tsx).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   definePluginApp,
@@ -14,17 +15,11 @@ import {
   type PluginComposerApi,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
+import { IS_MAC, ShipChip, shipPrompt, useShipState, type ShipTarget } from "./ship";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
 const MAX_SUGGESTIONS = 4;
-
-const IS_MAC =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad|iPod/i.test(
-    (navigator as { userAgentData?: { platform?: string } }).userAgentData
-      ?.platform ?? navigator.platform ?? navigator.userAgent,
-  );
 
 /**
  * Hint for the default Control+Shift+N binding. Off macOS bb's own
@@ -42,6 +37,8 @@ interface ThreadSuggestions {
   /** Hash of the agent reply they answer; null while none is known. */
   key: string | null;
   suggestions: string[];
+  /** The reply offers to bring finished work live (shows the Ship chip). */
+  ship: boolean;
   /** A reply key whose suggestions were used or dismissed; hidden until the next reply. */
   consumedKey: string | null;
 }
@@ -57,6 +54,7 @@ function writeThread(threadId: string, patch: Partial<ThreadSuggestions>) {
   const current = store.get(threadId) ?? {
     key: null,
     suggestions: [],
+    ship: false,
     consumedKey: null,
   };
   store.set(threadId, { ...current, ...patch });
@@ -74,6 +72,11 @@ function subscribe(listener: () => void) {
 function visibleSuggestions(state: ThreadSuggestions | undefined): string[] {
   if (!state || state.key === null || state.key === state.consumedKey) return [];
   return state.suggestions;
+}
+
+/** Whether the latest, unanswered reply offers to bring work live. */
+function shipOffered(state: ThreadSuggestions | undefined): boolean {
+  return !!state && state.key !== null && state.key !== state.consumedKey && state.ship;
 }
 
 function markConsumed(threadId: string) {
@@ -99,9 +102,9 @@ async function sendSuggestion(
   composer: PluginComposerApi,
   sdk: ReturnType<typeof useSdk>,
   text: string,
-) {
+): Promise<boolean> {
   const threadId = threadIdOf(composer);
-  if (threadId === null) return;
+  if (threadId === null) return false;
   const consumedBefore = readThread(threadId)?.consumedKey ?? null;
   markConsumed(threadId);
   const selection = composer.selection;
@@ -115,10 +118,12 @@ async function sendSuggestion(
       ...(selection?.serviceTier ? { serviceTier: selection.serviceTier } : {}),
       ...(selection?.permissionMode ? { permissionMode: selection.permissionMode } : {}),
     } as Parameters<typeof sdk.threads.send>[0]);
+    return true;
   } catch (error) {
     // Bring the suggestions back so the user can retry.
     writeThread(threadId, { consumedKey: consumedBefore });
     experimental_showErrorToast({ error, fallbackMessage: "Couldn't send the quick action" });
+    return false;
   }
 }
 
@@ -158,7 +163,10 @@ function useModifierHeld(): boolean {
 }
 
 /** Fetch suggestions whenever the thread settles after a turn. */
-function useThreadSuggestions(composer: PluginComposerApi): string[] {
+function useThreadSuggestions(composer: PluginComposerApi): {
+  suggestions: string[];
+  shipOffered: boolean;
+} {
   const rpc = useRpc<typeof rpcContract>();
   const threadId = threadIdOf(composer);
   const isRunning = composer.isRunning;
@@ -180,6 +188,7 @@ function useThreadSuggestions(composer: PluginComposerApi): string[] {
           writeThread(threadId, {
             key: result.key,
             suggestions: result.suggestions.slice(0, MAX_SUGGESTIONS),
+            ship: result.ship,
           });
         },
         () => {
@@ -202,7 +211,37 @@ function useThreadSuggestions(composer: PluginComposerApi): string[] {
     return composer.onSubmitted(() => markConsumed(threadId));
   }, [composer, threadId]);
 
-  return isRunning ? [] : visibleSuggestions(state);
+  if (isRunning) return { suggestions: [], shipOffered: false };
+  return { suggestions: visibleSuggestions(state), shipOffered: shipOffered(state) };
+}
+
+interface ShipConfig {
+  enabled: boolean;
+  prompt: string;
+  livePrompt: string;
+}
+
+/** The plugin's Ship settings; read once per page load (settings apply on reload). */
+let shipConfig: Promise<ShipConfig> | null = null;
+
+function useShipConfig(): ShipConfig | null {
+  const rpc = useRpc<typeof rpcContract>();
+  const [config, setConfig] = useState<ShipConfig | null>(null);
+  useEffect(() => {
+    let active = true;
+    shipConfig ??= rpc.call("ship_config_get", {}).catch((error: unknown) => {
+      shipConfig = null;
+      throw error;
+    });
+    shipConfig.then(
+      (value) => active && setConfig(value),
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [rpc]);
+  return config;
 }
 
 // ---------------------------------------------------------------------------
@@ -314,8 +353,19 @@ function SuggestionChip({
 function QuickActionsBanner() {
   const composer = useComposer();
   const sdk = useSdk();
-  const suggestions = useThreadSuggestions(composer);
+  const { suggestions, shipOffered } = useThreadSuggestions(composer);
   const modifierHeld = useModifierHeld();
+  const config = useShipConfig();
+  const gitChanges = useShipState(threadIdOf(composer), config?.enabled === true, composer.isRunning);
+  // The agent's own offer wins: "the way you proposed" covers deploys and releases too.
+  const shipTarget: ShipTarget | null =
+    config?.enabled !== true || composer.isRunning
+      ? null
+      : shipOffered
+        ? { kind: "live" }
+        : gitChanges
+          ? { kind: "git", ...gitChanges }
+          : null;
 
   const activate = useCallback(
     (text: string, insert: boolean) => {
@@ -325,7 +375,7 @@ function QuickActionsBanner() {
     [composer, sdk],
   );
 
-  if (suggestions.length === 0) return null;
+  if (suggestions.length === 0 && shipTarget === null) return null;
   return (
     <div
       role="group"
@@ -333,6 +383,14 @@ function QuickActionsBanner() {
       data-quick-actions-row=""
       className="flex min-w-0 flex-nowrap items-center gap-2 overflow-visible pb-2 pt-3"
     >
+      {shipTarget && config ? (
+        <ShipChip
+          target={shipTarget}
+          insertMode={modifierHeld}
+          onSend={() => sendSuggestion(composer, sdk, shipPrompt(config, shipTarget))}
+          onInsert={() => insertSuggestion(composer, shipPrompt(config, shipTarget))}
+        />
+      ) : null}
       {suggestions.map((text, index) => (
         <SuggestionChip
           key={`${index}:${text}`}

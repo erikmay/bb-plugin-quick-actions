@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-quick-actions",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -8,7 +8,7 @@
     "suggestions",
     "follow-up",
     "quick-replies",
-    "claude"
+    "ship"
   ],
   "engines": {
     "bb": ">=0.51",
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "Quick Actions",
-    "description": "Get one-click replies to the agent's last message above the composer. Click to send, hold ⌘ to edit first.",
+    "description": "Get one-click replies and a Ship button above the composer. Click to send, hold ⌘ to edit first.",
     "branding": {
       "icon": "Zap"
     },
@@ -27,6 +27,7 @@
     "category": "thread-content",
     "screenshots": [
       "./screenshots/suggestions.png",
+      "./screenshots/ship.png",
       "./screenshots/edit-first.png"
     ]
   },
