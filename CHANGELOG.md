@@ -4,6 +4,9 @@
 
 - Fewer, stronger suggestions: the count is a maximum, and a reply that only
   reports finished work gets none instead of invented chores.
+- `bb quick-actions eval <cases.json>` tests the prompt on sample replies
+  without creating threads; `evals/cases.json` holds the cases.
+- `scripts/sandbox.sh` runs a separate test bb for UI changes.
 
 ## 0.2.0 - 2026-12-04
 

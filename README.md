@@ -124,9 +124,12 @@ With "reduce motion" turned on, Ship sends without the animation.
 ## CLI
 
     bb quick-actions suggest [thread-id] [--json]
+    bb quick-actions eval <cases.json> [--json]
 
-Generates (or reads the cached) suggestions for a thread; inside a thread the
-id defaults to the current one. Failures are in `bb plugin logs quick-actions`.
+`suggest` generates (or reads the cached) suggestions for a thread; inside a
+thread the id defaults to the current one. `eval` runs the prompt on sample
+replies and checks the result, without creating any threads. Failures are in
+`bb plugin logs quick-actions`.
 
 ## Notes
 
@@ -142,6 +145,21 @@ id defaults to the current one. Failures are in `bb plugin logs quick-actions`.
     npm install
     npm run typecheck
     bb plugin build
+
+Test changes without creating threads on your real bb:
+
+- **Prompt changes:** install the plugin, then run
+  `bb quick-actions eval evals/cases.json`. Each case is a sample agent reply
+  with the expected result (`ship`, `min`/`max` number of suggestions). It
+  prints PASS or FAIL per case.
+- **UI changes:** `scripts/sandbox.sh start` runs a separate test bb on
+  `http://127.0.0.1:47786` with its own data directory (`~/.bb-sandbox`) and
+  installs this plugin into it. `scripts/sandbox.sh install` reinstalls after
+  a change, `scripts/sandbox.sh bb <command>` runs bb commands against it, and
+  `scripts/sandbox.sh stop` stops it.
+
+Install into your real bb only for the release:
+
     bb plugin install . --yes
 
 ## License

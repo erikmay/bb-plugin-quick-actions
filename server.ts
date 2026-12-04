@@ -6,7 +6,9 @@
 // so reopening a thread does not call the model again.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
@@ -186,6 +188,35 @@ export function parseSuggestions(raw: string, count: number): string[] {
   return result;
 }
 
+const evalCasesSchema = z.array(
+  z.object({
+    name: z.string().min(1),
+    reply: z.string().min(1),
+    userMessages: z.array(z.string()).default([]),
+    title: z.string().optional(),
+    expect: z
+      .object({
+        ship: z.boolean().optional(),
+        min: z.number().int().min(0).optional(),
+        max: z.number().int().min(0).optional(),
+      })
+      .default({}),
+  }),
+);
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 /** Whether the model marked the reply as ready to ship; false when unclear. */
 export function parseShip(raw: string): boolean {
   const start = raw.indexOf("{");
@@ -318,6 +349,59 @@ export default async function plugin(bb: BbPluginApi) {
     return text;
   }
 
+  /** One model call for a reply; no thread, no cache. */
+  async function predict(input: {
+    reply: string;
+    userMessages: readonly string[];
+    title: string | null;
+  }): Promise<{ suggestions: string[]; ship: boolean }> {
+    const prompt = buildPrompt({
+      reply: clip(input.reply, MAX_REPLY_CHARS),
+      userMessages: input.userMessages.map((message) => clip(message, MAX_PROMPT_CHARS)),
+      title: input.title,
+      count,
+    });
+    const raw = await complete(prompt, AbortSignal.timeout(45_000));
+    return { suggestions: parseSuggestions(raw, count), ship: parseShip(raw) };
+  }
+
+  /**
+   * Run sample replies through the prompt and check the results, without
+   * creating threads. See evals/cases.json for the format.
+   */
+  async function runEval(file: string): Promise<{ ok: boolean; lines: string[]; results: unknown[] }> {
+    const cases = evalCasesSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    const results = await mapLimit(cases, 3, async (test) => {
+      try {
+        const got = await predict({
+          reply: test.reply,
+          userMessages: test.userMessages,
+          title: test.title ?? null,
+        });
+        const problems: string[] = [];
+        const { ship, min, max } = test.expect;
+        if (ship !== undefined && got.ship !== ship) problems.push(`ship ${got.ship}, expected ${ship}`);
+        if (min !== undefined && got.suggestions.length < min) problems.push(`${got.suggestions.length} suggestions, expected ≥ ${min}`);
+        if (max !== undefined && got.suggestions.length > max) problems.push(`${got.suggestions.length} suggestions, expected ≤ ${max}`);
+        return { name: test.name, ...got, problems };
+      } catch (error) {
+        return {
+          name: test.name,
+          suggestions: [],
+          ship: false,
+          problems: [`failed: ${error instanceof Error ? error.message : String(error)}`],
+        };
+      }
+    });
+    const lines = results.map(
+      (result) =>
+        `${result.problems.length === 0 ? "PASS" : "FAIL"} ${result.name}: ${result.ship ? "[Ship] " : ""}${result.suggestions.length === 0 ? "(none)" : result.suggestions.map((text) => `"${text}"`).join(", ")}${result.problems.length ? `  ← ${result.problems.join("; ")}` : ""}`,
+    );
+    const failed = results.filter((result) => result.problems.length > 0).length;
+    lines.push(`${results.length - failed}/${results.length} passed (prompt v${PROMPT_VERSION}, ${model})`);
+    return { ok: failed === 0, lines, results };
+  }
+
   // Thread id → latest suggestions. Memory first, kv so reloads keep them.
   const memory = new Map<string, CacheEntry>();
   const inFlight = new Map<string, Promise<SuggestionsResult>>();
@@ -418,15 +502,8 @@ export default async function plugin(bb: BbPluginApi) {
         recentUserMessages(threadId),
         threadTitle(threadId),
       ]);
-      const prompt = buildPrompt({
-        reply: clip(reply, MAX_REPLY_CHARS),
-        userMessages,
-        title,
-        count,
-      });
-      const raw = await complete(prompt, AbortSignal.timeout(45_000));
-      const suggestions = parseSuggestions(raw, count);
-      const entry: CacheEntry = { key, suggestions, ship: parseShip(raw) };
+      const { suggestions, ship } = await predict({ reply, userMessages, title });
+      const entry: CacheEntry = { key, suggestions, ship };
       remember(threadId, entry);
       await bb.storage.kv.set(kvKey(threadId), entry);
       bb.log.info(
@@ -459,7 +536,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.cli.register({
     name: "quick-actions",
-    summary: "Show the quick-action suggestions for a thread's latest agent reply",
+    summary: "Show the quick-action suggestions for a thread, or test the prompt on sample replies",
     commands: [
       {
         name: "suggest",
@@ -467,13 +544,33 @@ export default async function plugin(bb: BbPluginApi) {
           "Generate (or read cached) quick actions for a thread's latest agent reply",
         usage: "bb quick-actions suggest [thread-id] [--json]",
       },
+      {
+        name: "eval",
+        summary:
+          "Run sample agent replies through the prompt and check the results; creates no threads",
+        usage: "bb quick-actions eval <cases.json> [--json]",
+      },
     ],
     async run(argv, ctx) {
       const json = argv.includes("--json");
       const [command, ...rest] = argv.filter((arg) => arg !== "--json");
-      const usage = "Usage: bb quick-actions suggest [thread-id] [--json]";
+      const usage =
+        "Usage: bb quick-actions suggest [thread-id] [--json]\n       bb quick-actions eval <cases.json> [--json]";
       if (command === undefined || command === "help" || command === "--help") {
         return { exitCode: 0, stdout: usage };
+      }
+      if (command === "eval") {
+        if (rest.length !== 1) return { exitCode: 1, stderr: usage };
+        const file = isAbsolute(rest[0]!) ? rest[0]! : resolve(ctx.cwd ?? process.cwd(), rest[0]!);
+        try {
+          const { ok, lines, results } = await runEval(file);
+          return {
+            exitCode: ok ? 0 : 1,
+            stdout: json ? JSON.stringify({ ok, results }) : lines.join("\n"),
+          };
+        } catch (error) {
+          return { exitCode: 1, stderr: error instanceof Error ? error.message : String(error) };
+        }
       }
       if (command !== "suggest" || rest.length > 1) {
         return { exitCode: 1, stderr: usage };

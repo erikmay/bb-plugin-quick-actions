@@ -1,0 +1,91 @@
+[
+  {
+    "name": "final-report-de",
+    "userMessages": [
+      "Ship it: bring the work from this thread live now"
+    ],
+    "reply": "Quick Actions v0.2.0 ist auf GitHub veröffentlicht. main von erikmay/bb-plugin-quick-actions ist gepusht (c112f01), der Tag v0.2.0 gesetzt und das GitHub-Release angelegt. Typecheck, Build und bb plugin publish --check liefen vorher ohne Fehler durch. Im bb-Marketplace erscheint die neue Version beim nächsten Crawl, der zuletzt aber nur unregelmäßig lief.",
+    "expect": {
+      "ship": false,
+      "max": 0
+    }
+  },
+  {
+    "name": "done-live-en",
+    "userMessages": [
+      "deploy the docs"
+    ],
+    "reply": "Deployed: the docs are live at docs.example.com (build 8f2c1a). The search index is rebuilt too.",
+    "expect": {
+      "ship": false,
+      "max": 0
+    }
+  },
+  {
+    "name": "release-question-de",
+    "userMessages": [
+      "die animation ist geil, aber die zahlen rechts weg"
+    ],
+    "reply": "Beides ist umgesetzt. Rechts von Ship stehen keine Zahlen mehr.\n\nAlles steckt im noch nicht gepushten v0.2.0-Commit (e0d3263), und bb plugin publish --check meldet keine Fehler.\n\nSoll ich v0.2.0 veröffentlichen, also main pushen und den Tag v0.2.0 setzen?",
+    "expect": {
+      "ship": true,
+      "max": 2
+    }
+  },
+  {
+    "name": "merge-deploy-en",
+    "userMessages": [
+      "the checkout page is slow, fix it"
+    ],
+    "reply": "Fixed: the checkout now loads the cart in one query instead of 40. p95 went from 2.1s to 180ms locally, and all 212 tests pass. The branch fix/checkout-n-plus-one is pushed and CI is green.\n\nWant me to merge it and deploy to production?",
+    "expect": {
+      "ship": true
+    }
+  },
+  {
+    "name": "options-en",
+    "userMessages": [
+      "the upload test is flaky again"
+    ],
+    "reply": "There are two ways to fix the flaky upload test:\n\n1. Mock the S3 client (fast, but hides real network issues).\n2. Run a local MinIO in CI (slower, closer to production).\n\nWhich one do you want?",
+    "expect": {
+      "ship": false,
+      "min": 2,
+      "max": 3
+    }
+  },
+  {
+    "name": "format-question-de",
+    "userMessages": [
+      "fix den csv export"
+    ],
+    "reply": "Zwei von fünf Tests schlagen noch fehl, mit einem Datumsformat-Fehler. Ich bin nicht sicher, ob Datumswerte ISO oder lokal formatiert sein sollen.\n\nWelches Format willst du?",
+    "expect": {
+      "ship": false,
+      "min": 2
+    }
+  },
+  {
+    "name": "gap-mentioned-en",
+    "userMessages": [
+      "fix the login bug"
+    ],
+    "reply": "The login bug is fixed and the tests pass. I noticed the password reset page has the same problem but left it alone.",
+    "expect": {
+      "ship": false,
+      "min": 1,
+      "max": 2
+    }
+  },
+  {
+    "name": "explain-with-offer-de",
+    "userMessages": [
+      "warum zeigt er es hier nicht an?"
+    ],
+    "reply": "In diesem Thread fehlt der Ship-Button, weil der Workspace dieses Threads kein Git-Repo ist. Das ist so gebaut, kein Fehler.\n\nSoll ich eine der beiden Varianten umsetzen?",
+    "expect": {
+      "ship": false,
+      "min": 1
+    }
+  }
+]

@@ -16,6 +16,10 @@ thread's composer, generated from the thread's latest agent reply.
   (`bb plugin config quick-actions`). "Not logged in" means `baseUrl`/`authToken`
   are missing or wrong; reload the plugin after changing settings.
 - Errors are in `bb plugin logs quick-actions`.
+- To test a prompt change, run `bb quick-actions eval <cases.json> [--json]`
+  (the repo has `evals/cases.json`). It runs the prompt on sample replies and
+  checks `ship` and the number of suggestions. Do not create test threads on
+  the user's bb for this.
 
 - The Ship chip (first in the row) appears when the suggestion result has
   `ship: true` (the reply offers to push, deploy, release …; `--json` shows
