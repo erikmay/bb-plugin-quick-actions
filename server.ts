@@ -62,7 +62,7 @@ const MAX_SUGGESTION_CHARS = 90;
 /** How many of the user's latest messages show the model their style. */
 const USER_MESSAGES_FOR_STYLE = 3;
 /** Bump when the prompt changes so cached suggestions are regenerated. */
-const PROMPT_VERSION = "8";
+const PROMPT_VERSION = "9";
 const MEMORY_CACHE_SIZE = 300;
 
 interface RunResult {
@@ -115,24 +115,24 @@ export function buildPrompt(args: {
   // Claude Code's prompt suggestions: predict what the user would type next,
   // in their own words, instead of what an assistant thinks they should do.
   const parts = [
-    `Predict the ${args.count} messages this user would most naturally type next in their chat with a coding agent${args.title ? ` (conversation: "${args.title}")` : ""}.`,
+    `Predict up to ${args.count} messages this user would most naturally type next in their chat with a coding agent${args.title ? ` (conversation: "${args.title}")` : ""}. ${args.count} is a limit, not a target: most replies deserve one or two, many deserve none.`,
     "",
     "First read the END of the agent's latest reply: that is where it offers options, proposes a next step, asks a question or leaves something open. Then read the user's recent messages to see what they are after and how they write.",
     "",
-    "Your job is to predict what THEY would type, not what you think they should do. The test: would they think \"I was just about to type that\"?",
+    "Your job is to predict what THEY would type, not what you think they should do. The test: would they think \"I was just about to type that\"? Only include a suggestion that clearly passes it.",
     "",
     "Typical cases:",
     "- The agent offers options → the options they would pick, each as its own suggestion (\"go with option B\", \"do both\").",
     "- The agent proposes a next step or asks whether to continue → \"yes, do it\" or the step itself (\"update the comment\").",
-    "- The task is done → the obvious follow-up (\"commit this\", \"try it in the browser\", \"push it\").",
     "- The agent reports a problem or a gap → \"fix that\" with what to fix.",
+    "- The agent reports finished work and leaves nothing open (no question, no proposal, no problem) → usually no suggestions at all. Do not invent chores such as checking, verifying or asking about status.",
     "",
     "Rules:",
     "- Write exactly like this user writes: same language, tone, casing and brevity. Mostly 2 to 8 words, one short sentence, never more than 80 characters.",
     "- Be specific where it helps (\"run the tests\" beats \"continue\"), but do not cram details in; the agent has the context.",
-    "- Never: praise or thanks (\"looks good\"), AI voice (\"Let me…\", \"I'll…\"), new ideas the conversation did not raise, several sentences, explanations.",
+    "- Never: praise or thanks (\"looks good\"), AI voice (\"Let me…\", \"I'll…\"), new ideas or tasks the reply did not raise, several sentences, explanations.",
     "- The suggestions must differ in intent. Most likely first.",
-    "- If the next step is not obvious (e.g. after an error or a misunderstanding), return fewer suggestions or none.",
+    "- When in doubt, leave it out: an empty list is a good answer, and fewer strong suggestions beat more weak ones.",
     "- Language: the language the user's messages are written in (the language of their words, not a language they ask for).",
     "",
     "Also decide `ship`, which shows a Ship button that tells the agent to bring the work live:",
@@ -216,8 +216,8 @@ export default async function plugin(bb: BbPluginApi) {
     },
     count: {
       type: "number",
-      label: "Number of suggestions",
-      description: `How many quick actions to offer (1–${MAX_SUGGESTIONS}).`,
+      label: "Maximum suggestions",
+      description: `At most how many quick actions to offer (1–${MAX_SUGGESTIONS}); fewer or none when the reply leaves little to answer.`,
       default: 3,
     },
     claudePath: {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 - 2026-12-04
+
+- Fewer, stronger suggestions: the count is a maximum, and a reply that only
+  reports finished work gets none instead of invented chores.
+
 ## 0.2.0 - 2026-12-04
 
 - Ship chip: whenever something can go live, a rainbow Ship chip leads the

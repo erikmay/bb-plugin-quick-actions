@@ -4,8 +4,8 @@ Get one-click replies and a Ship button above the composer. Click to send, hold 
 
 ![Three suggested replies above the bb composer](screenshots/suggestions.png)
 
-When the agent finishes a turn, three short replies appear above the composer:
-the messages you were most likely about to type next, such as "yes, add both
+When the agent finishes a turn, up to three short replies appear above the
+composer: the messages you were most likely about to type next, such as "yes, add both
 tests" or "add the zod validation first". They follow the language and tone of
 your own messages. Whenever something can go live, a rainbow **Ship** chip
 leads the row.
@@ -61,7 +61,7 @@ through the Account Pooler instead, set `baseUrl` and `authToken`:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `model` | `claude-haiku-5-5` | Claude model that writes the suggestions |
-| `count` | `3` | Number of suggestions (1–4) |
+| `count` | `3` | Maximum number of suggestions (1–4) |
 | `claudePath` | `claude` | The Claude Code executable on the bb server |
 | `baseUrl` | empty | Optional `ANTHROPIC_BASE_URL`, e.g. the Account Pooler route |
 | `authToken` | – | Optional `ANTHROPIC_AUTH_TOKEN` for that base URL (secret) |
@@ -76,7 +76,9 @@ Settings are read when the plugin loads; reload it after a change.
 When a thread's composer is on screen and the thread is idle, the frontend asks
 the plugin backend for suggestions. The backend reads the agent's latest reply
 and your last three messages, and asks a Claude model through `claude --print`
-to predict what you would type next, in your own language and tone.
+to predict what you would type next, in your own language and tone. The
+count is a limit: a reply that only reports finished work and leaves nothing
+open gets no suggestions.
 
 The prompt follows the approach of
 [Qwen Code's follow-up suggestions](https://github.com/QwenLM/qwen-code),

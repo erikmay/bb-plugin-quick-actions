@@ -1,4 +1,4 @@
-When the agent finishes a turn, three short replies appear above the composer:
+After each agent turn, up to three short replies appear above the composer:
 the messages you were most likely about to type. They come from the end of the
 agent's reply, where it offers options, proposes a next step or asks a
 question, so they read like "yes, add both tests" or "add the zod validation
