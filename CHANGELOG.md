@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 - 2026-12-04
+
+- README in the shared plugin schema; edit-first screenshot in light mode.
+
 ## 0.1.0 - 2026-12-04
 
 - First version: three suggested replies above the thread composer, predicted
