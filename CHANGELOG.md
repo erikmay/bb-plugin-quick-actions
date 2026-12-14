@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-14
 
 - Account Pooler without setup: with `baseUrl` empty the plugin asks the
   pool for a route of its own (`account-pool.v1.route`, bb ≥ 0.52) instead
