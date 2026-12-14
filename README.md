@@ -32,10 +32,10 @@ leads the row.
 
 ## Requirements
 
-- bb ≥ 0.51.
+- bb ≥ 0.52.
 - The Claude Code CLI (`claude`) on the bb server machine, with a Claude
-  login: the machine's own, or a route such as bb's Account Pooler (see
-  Settings). Each new agent reply you open uses one small request.
+  login: bb's Account Pooler when it is on (picked up automatically), or
+  the machine's own. Each new agent reply you open uses one small request.
 - Ship needs nothing extra: the "ready to go live" check is part of the
   same request, and git changes come from bb's built-in git plugin.
 
@@ -49,12 +49,11 @@ Or straight from GitHub:
 
     bb plugin install git:https://github.com/erikmay/bb-plugin-quick-actions.git
 
-Without further setup the plugin uses the server's own `claude` login. To go
-through the Account Pooler instead, set `baseUrl` and `authToken`:
-
-    bb plugin config quick-actions set baseUrl http://127.0.0.1:38886/api/v1/plugins/account-pool/http
-    bb plugin config quick-actions set authToken <account-pooler-machine-token>
-    bb plugin reload quick-actions
+No setup needed: while bb's Account Pooler is on, the plugin asks it for a
+route of its own (the `account-pool.v1.route` RPC) and its requests use the
+pooled Claude accounts. Without the pool it uses the server's own `claude`
+login. To send the requests somewhere else, set `baseUrl` (and `authToken`)
+and reload the plugin.
 
 ## Settings
 
@@ -63,8 +62,8 @@ through the Account Pooler instead, set `baseUrl` and `authToken`:
 | `model` | `claude-haiku-5-5` | Claude model that writes the suggestions |
 | `count` | `3` | Maximum number of suggestions (1–4) |
 | `claudePath` | `claude` | The Claude Code executable on the bb server |
-| `baseUrl` | empty | Optional `ANTHROPIC_BASE_URL`, e.g. the Account Pooler route |
-| `authToken` | – | Optional `ANTHROPIC_AUTH_TOKEN` for that base URL (secret) |
+| `baseUrl` | empty | Optional `ANTHROPIC_BASE_URL` override. Empty uses the Account Pooler when it is on, else the machine's login |
+| `authToken` | – | Optional `ANTHROPIC_AUTH_TOKEN` for the `baseUrl` override (secret) |
 | `ship` | `true` | Show the Ship chip when something can go live |
 | `shipLivePrompt` | empty | Message Ship sends when the agent offered to go live. Empty uses the built-in prompt |
 | `shipPrompt` | empty | Message Ship sends for git changes; `{branch}` becomes the default branch. Empty uses the built-in prompt |

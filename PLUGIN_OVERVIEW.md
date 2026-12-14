@@ -30,6 +30,6 @@ changes come from bb's built-in git plugin. Both prompts are settings.
 ## Requirements
 
 - The Claude Code CLI (`claude`) on the bb server machine.
-- A Claude login for it: the machine's own login, or a route such as bb's
-  Account Pooler, set in the plugin settings. Each new agent reply uses one
-  small request from that account.
+- A Claude login for it: bb's Account Pooler when it is on (picked up
+  automatically), otherwise the machine's own login. Each new agent reply
+  uses one small request from that account.

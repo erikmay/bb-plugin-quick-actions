@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Account Pooler without setup: with `baseUrl` empty the plugin asks the
+  pool for a route of its own (`account-pool.v1.route`, bb ≥ 0.52) instead
+  of a hand-copied machine token, which broke when the token was rotated.
+  `baseUrl`/`authToken` remain as an override.
+- A failing login now errors within seconds (`CLAUDE_CODE_MAX_RETRIES=2`)
+  instead of running into the 45 s timeout, and a timeout keeps the CLI's
+  last error message.
+- Requires bb ≥ 0.52; built against plugin SDK 0.6.321.
+
 ## 0.2.1 - 2026-12-04
 
 - Fewer, stronger suggestions: the count is a maximum, and a reply that only

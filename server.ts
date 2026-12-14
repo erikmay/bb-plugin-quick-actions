@@ -53,6 +53,23 @@ const INHERITED_SESSION_VARIABLES = [
   "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
 
+/** The Account Pooler's discoverable RPC that hands a plugin its own route. */
+const ACCOUNT_POOL_ROUTE_METHOD = "account-pool.v1.route";
+const ACCOUNT_POOL_ROUTE_TTL_MS = 10 * 60 * 1_000;
+const poolRouteSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("routed"),
+    baseUrl: z.string().url(),
+    token: z.string().min(1),
+  }),
+  z.object({ kind: z.literal("unavailable") }),
+]);
+type PoolRoute = { baseUrl: string; token: string } | null;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 const SYSTEM_PROMPT =
   "You suggest the user's next message in a chat with a coding agent. Reply with only the requested JSON.";
 
@@ -93,7 +110,12 @@ function run(
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
     });
-    child.on("error", reject);
+    child.on("error", (error) => {
+      if (!options.signal?.aborted) return reject(error);
+      // Keep what the CLI said before the timeout, not just "aborted".
+      const detail = stderr.trim().split("\n").pop()?.slice(0, 300);
+      reject(new Error(`${command} timed out${detail ? `: ${detail}` : ""}`));
+    });
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
@@ -261,14 +283,14 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "Base URL",
       description:
-        "Optional ANTHROPIC_BASE_URL for the claude command, such as the Account Pooler route. Empty uses the machine's own Claude login.",
+        "Optional ANTHROPIC_BASE_URL override for the claude command. Empty routes through the Account Pooler automatically when it is on, otherwise uses the machine's own Claude login.",
       default: "",
     },
     authToken: {
       type: "string",
       label: "Auth token",
       description:
-        "Optional ANTHROPIC_AUTH_TOKEN sent to the base URL, such as an Account Pooler machine token.",
+        "Optional ANTHROPIC_AUTH_TOKEN sent to the Base URL override. Not needed for the Account Pooler.",
       secret: true,
     },
     ship: {
@@ -310,15 +332,55 @@ export default async function plugin(bb: BbPluginApi) {
     Math.max(1, Math.round(Number(rawCount) || 3)),
   );
 
-  function environment(): NodeJS.ProcessEnv {
+  /**
+   * A route of this plugin's own through the Account Pooler, asked for over
+   * its discoverable RPC and kept for a while; null without a pool.
+   */
+  let poolRoute: { route: PoolRoute; until: number } | null = null;
+  async function accountPoolRoute(): Promise<PoolRoute> {
+    if (poolRoute !== null && poolRoute.until > Date.now()) return poolRoute.route;
+    const [source] = await bb.sdk.plugins.experimental_discoverRpc({
+      method: ACCOUNT_POOL_ROUTE_METHOD,
+    });
+    const route: PoolRoute =
+      source === undefined
+        ? null
+        : await bb.sdk.plugins
+            .callRpc({
+              pluginId: source.pluginId,
+              method: ACCOUNT_POOL_ROUTE_METHOD,
+              input: { api: "anthropic-messages" },
+              outputSchema: poolRouteSchema,
+              signal: AbortSignal.timeout(10_000),
+            })
+            .then((result) => (result.kind === "routed" ? result : null));
+    poolRoute = { route, until: Date.now() + ACCOUNT_POOL_ROUTE_TTL_MS };
+    return route;
+  }
+
+  async function environment(): Promise<NodeJS.ProcessEnv> {
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const name of INHERITED_SESSION_VARIABLES) delete env[name];
-    if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
-    if (authToken) env.ANTHROPIC_AUTH_TOKEN = authToken;
+    // Fail fast instead of letting the CLI's ten retries run into the timeout.
+    env.CLAUDE_CODE_MAX_RETRIES = "2";
+    if (baseUrl) {
+      env.ANTHROPIC_BASE_URL = baseUrl;
+      if (authToken) env.ANTHROPIC_AUTH_TOKEN = authToken;
+      return env;
+    }
+    const route = await accountPoolRoute().catch((error: unknown) => {
+      bb.log.warn(`Account Pooler route unavailable: ${errorMessage(error)}`);
+      return null;
+    });
+    if (route !== null) {
+      env.ANTHROPIC_BASE_URL = route.baseUrl;
+      env.ANTHROPIC_AUTH_TOKEN = route.token;
+    }
     return env;
   }
 
   async function complete(prompt: string, signal: AbortSignal): Promise<string> {
+    const env = await environment();
     const result = await run(
       claudePath,
       [
@@ -337,10 +399,12 @@ export default async function plugin(bb: BbPluginApi) {
         "--system-prompt",
         SYSTEM_PROMPT,
       ],
-      { env: environment(), input: prompt, signal },
+      { env, input: prompt, signal },
     );
     const text = result.stdout.trim();
     if (result.code !== 0 || text === "") {
+      // Ask the pool for a fresh route next time, e.g. after a rotated token.
+      poolRoute = null;
       const detail = (result.stderr.trim() || text).slice(0, 300);
       throw new Error(
         `claude exited with code ${result.code}${detail ? `: ${detail}` : ""}`,

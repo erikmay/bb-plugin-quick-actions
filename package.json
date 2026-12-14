@@ -11,8 +11,8 @@
     "ship"
   ],
   "engines": {
-    "bb": ">=0.51",
-    "bbPluginSdk": ">=0.6.216"
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.255"
   },
   "bb": {
     "name": "Quick Actions",
@@ -35,7 +35,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.227",
+    "@get-bb/plugin-sdk": "0.6.321",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
