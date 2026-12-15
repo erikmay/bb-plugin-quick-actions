@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 - 2026-12-15
+
+- A failing `claude` call now reports the real reason, such as an
+  exhausted Account Pooler (429), instead of the CLI's claude.ai connectors
+  notice that hid it.
+
 ## 0.3.0 - 2026-12-14
 
 - Account Pooler without setup: with `baseUrl` empty the plugin asks the

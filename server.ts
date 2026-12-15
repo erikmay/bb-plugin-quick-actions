@@ -113,13 +113,27 @@ function run(
     child.on("error", (error) => {
       if (!options.signal?.aborted) return reject(error);
       // Keep what the CLI said before the timeout, not just "aborted".
-      const detail = stderr.trim().split("\n").pop()?.slice(0, 300);
+      const detail = failureDetail(stderr, stdout);
       reject(new Error(`${command} timed out${detail ? `: ${detail}` : ""}`));
     });
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
   });
+}
+
+/**
+ * The line that says why the CLI failed: the last line of its output that is
+ * not a "⚠" notice (such as the claude.ai connectors notice, which the CLI
+ * prints whenever an auth token is set and which hides the real error).
+ */
+function failureDetail(...outputs: string[]): string {
+  const lines = outputs
+    .flatMap((output) => output.split("\n"))
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const real = lines.filter((line) => !line.startsWith("⚠"));
+  return (real.pop() ?? lines.pop() ?? "").slice(0, 300);
 }
 
 function clip(text: string, max: number): string {
@@ -405,7 +419,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (result.code !== 0 || text === "") {
       // Ask the pool for a fresh route next time, e.g. after a rotated token.
       poolRoute = null;
-      const detail = (result.stderr.trim() || text).slice(0, 300);
+      const detail = failureDetail(result.stderr, text);
       throw new Error(
         `claude exited with code ${result.code}${detail ? `: ${detail}` : ""}`,
       );
