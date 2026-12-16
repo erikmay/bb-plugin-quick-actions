@@ -49,23 +49,23 @@ Suggestions work with zero setup while bb's Account Pooler is on (`account-pool.
 
 ## Settings
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `model` | `claude-haiku-5-5` | Claude model that writes the follow-up suggestions |
-| `count` | `3` | Maximum number of suggestions (1–4) |
-| `claudePath` | `claude` | The Claude Code executable on the bb server |
-| `baseUrl` | empty | Optional `ANTHROPIC_BASE_URL` override. Empty uses the Account Pooler when it is on, else the machine's login |
-| `authToken` | – | Optional `ANTHROPIC_AUTH_TOKEN` for the `baseUrl` override (secret) |
-| `decisionProvider` | `auto` | Decision model provider: `auto`, `openrouter`, `gemini`, `openai`, or `off` |
-| `decisionModel` | empty | Optional decision model override. Empty uses `google/gemini-decision-2` (OpenRouter), `gemini-decision-2` (Gemini), or `gpt-6-luna` (OpenAI) |
-| `decisionApiKey` | – | Optional API key for the decision provider (secret). Empty checks `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENAI_API_KEY` in the server env |
-| `decisionBaseUrl` | empty | Optional endpoint override (for proxies, Azure, or self-hosted decision servers) |
-| `ship` | `true` | Show the Ship chip when finished work can go live |
-| `shipLivePrompt` | empty | Message Ship sends when the agent offered to go live. Empty uses the built-in prompt |
-| `shipPrompt` | empty | Message Ship sends for git changes; `{branch}` becomes the default branch. Empty uses the built-in prompt |
-| `monitor` | `true` | Show the Monitor chip when external CI, deploys, PR checks, or jobs are still running |
-| `monitorPrompt` | empty | Message Monitor sends. Empty uses the built-in prompt |
-| `archive` | `true` | Show a one-click Archive chip when the thread is complete and safe to archive |
+| Setting            | Default            | Meaning                                                                                                                                         |
+| ------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`            | `claude-haiku-5-5` | Claude model that writes the follow-up suggestions                                                                                              |
+| `count`            | `3`                | Maximum number of suggestions (1–4)                                                                                                             |
+| `claudePath`       | `claude`           | The Claude Code executable on the bb server                                                                                                     |
+| `baseUrl`          | empty              | Optional `ANTHROPIC_BASE_URL` override. Empty uses the Account Pooler when it is on, else the machine's login                                   |
+| `authToken`        | –                  | Optional `ANTHROPIC_AUTH_TOKEN` for the `baseUrl` override (secret)                                                                             |
+| `decisionProvider` | `auto`             | Decision model provider: `auto`, `openrouter`, `gemini`, `openai`, or `off`                                                                     |
+| `decisionModel`    | empty              | Optional decision model override. Empty uses `google/gemini-decision-2` (OpenRouter), `gemini-decision-2` (Gemini), or `gpt-6-luna` (OpenAI)    |
+| `decisionApiKey`   | –                  | Optional API key for the decision provider (secret). Empty checks `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENAI_API_KEY` in the server env |
+| `decisionBaseUrl`  | empty              | Optional endpoint override (for proxies, Azure, or self-hosted decision servers)                                                                |
+| `ship`             | `true`             | Show the Ship chip when finished work can go live                                                                                               |
+| `shipLivePrompt`   | empty              | Message Ship sends when the agent offered to go live. Empty uses the built-in prompt                                                            |
+| `shipPrompt`       | empty              | Message Ship sends for git changes; `{branch}` becomes the default branch. Empty uses the built-in prompt                                       |
+| `monitor`          | `true`             | Show the Monitor chip when external CI, deploys, PR checks, or jobs are still running                                                           |
+| `monitorPrompt`    | empty              | Message Monitor sends. Empty uses the built-in prompt                                                                                           |
+| `archive`          | `true`             | Show a one-click Archive chip when the thread is complete and safe to archive                                                                   |
 
 Settings changes apply live via `settings.onChange` (reload if changing `claudePath` or UI config).
 
@@ -96,20 +96,16 @@ Both results are cached per thread (actions keyed by reply + git/PR/activity fin
 
 ## Development
 
-    npm install
-    npm run typecheck
-    npm test
-    bb plugin build
+    pnpm install
+    pnpm check
+    pnpm build
+    bb plugin install . --yes
 
 Test changes without creating threads on your real bb:
 
-- **Unit tests:** `npm test` covers provider adapters, request/response parsing, timeline context formatting, and deterministic Archive/Ship/Monitor guardrails.
+- **Unit tests & checks:** `pnpm check` covers formatting, type-aware linting, TypeScript 7 typechecking, provider adapters, request/response parsing, timeline context formatting, server registration, and deterministic Archive/Ship/Monitor guardrails.
 - **Prompt & decision evals:** `bb quick-actions eval evals/cases.json --mode decisions` or `--mode all`.
 - **UI changes:** `scripts/sandbox.sh start` runs an isolated test bb on `http://127.0.0.1:47786` (`~/.bb-sandbox`).
-
-Install into your real bb only for the release:
-
-    bb plugin install . --yes
 
 ## License
 

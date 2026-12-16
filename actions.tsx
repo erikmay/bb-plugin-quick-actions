@@ -8,18 +8,18 @@
 // Archive appears when the thread is completely finished, git is clean, and
 // nothing is still running. One click archives the thread directly via the bb
 // SDK without starting a new agent turn.
-import { useState } from "react";
-import { Icon } from "@/components/ui/icon";
-import { cn } from "@/lib/utils";
-import { IS_MAC } from "./ship";
+import { useState } from "react"
+import { Icon } from "@/components/ui/icon"
+import { cn } from "@/lib/utils"
+import { IS_MAC } from "./ship"
 
-export const DEFAULT_MONITOR_PROMPT = `Monitor what is still running or awaiting an outcome from this thread (for example CI checks, PR status, deployment, release, build or background job) until it completes or fails. Then report the outcome in one or two sentences.`;
+export const DEFAULT_MONITOR_PROMPT = `Monitor what is still running or awaiting an outcome from this thread (for example CI checks, PR status, deployment, release, build or background job) until it completes or fails. Then report the outcome in one or two sentences.`
 
 export function monitorPrompt(customPrompt: string): string {
-  return customPrompt.trim() || DEFAULT_MONITOR_PROMPT;
+  return customPrompt.trim() || DEFAULT_MONITOR_PROMPT
 }
 
-const MONITOR_GRADIENT = "linear-gradient(90deg, #0ea5e9, #06b6d4, #14b8a6)";
+const MONITOR_GRADIENT = "linear-gradient(90deg, #0ea5e9, #06b6d4, #14b8a6)"
 
 /** Lucide's "radar" (ISC licence). */
 function RadarIcon() {
@@ -43,7 +43,7 @@ function RadarIcon() {
       <circle cx="12" cy="12" r="2" />
       <path d="m13.41 10.59 5.66-5.66" />
     </svg>
-  );
+  )
 }
 
 /** Lucide's "archive" (ISC licence). */
@@ -63,20 +63,20 @@ function ArchiveIcon() {
       <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
       <path d="M10 12h4" />
     </svg>
-  );
+  )
 }
 
 export function MonitorChip({
   insertMode,
   onSend,
-  onInsert,
+  onInsert
 }: {
-  insertMode: boolean;
-  onSend: () => Promise<boolean>;
-  onInsert: () => void;
+  insertMode: boolean
+  onSend: () => Promise<boolean>
+  onInsert: () => void
 }) {
-  const [sending, setSending] = useState(false);
-  const summary = "Monitor: watch CI, deploy, PR or background work";
+  const [sending, setSending] = useState(false)
+  const summary = "Monitor: watch CI, deploy, PR or background work"
 
   return (
     <div className="relative shrink-0">
@@ -89,23 +89,23 @@ export function MonitorChip({
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           if (insertMode || (IS_MAC ? event.metaKey : event.ctrlKey)) {
-            onInsert();
-            return;
+            onInsert()
+            return
           }
-          if (sending) return;
-          setSending(true);
+          if (sending) return
+          setSending(true)
           void onSend().then((sent) => {
-            if (!sent) setSending(false);
-          });
+            if (!sent) setSending(false)
+          })
         }}
         style={{
-          background: `linear-gradient(var(--background), var(--background)) padding-box, ${MONITOR_GRADIENT} border-box`,
+          background: `linear-gradient(var(--background), var(--background)) padding-box, ${MONITOR_GRADIENT} border-box`
         }}
         className={cn(
           "group/monitor relative inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-transparent py-[3px] pl-[3px] pr-3.5 text-[13px] font-medium text-foreground shadow-sm transition-[box-shadow,background-color] duration-200",
           "hover:shadow-[0_2px_12px_-2px_rgba(6,182,212,0.4)]",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          sending && "pointer-events-none opacity-70",
+          sending && "pointer-events-none opacity-70"
         )}
       >
         <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
@@ -120,17 +120,17 @@ export function MonitorChip({
         <span className="leading-5">Monitor</span>
       </button>
     </div>
-  );
+  )
 }
 
 export function ArchiveChip({
-  onArchive,
+  onArchive
 }: {
   /** Resolves false when archiving failed, so the chip resets for a retry. */
-  onArchive: () => Promise<boolean>;
+  onArchive: () => Promise<boolean>
 }) {
-  const [archiving, setArchiving] = useState(false);
-  const summary = "Archive: thread is complete";
+  const [archiving, setArchiving] = useState(false)
+  const summary = "Archive: thread is complete"
 
   return (
     <div className="relative shrink-0">
@@ -142,17 +142,17 @@ export function ArchiveChip({
         title={summary}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          if (archiving) return;
-          setArchiving(true);
+          if (archiving) return
+          setArchiving(true)
           void onArchive().then((ok) => {
-            if (!ok) setArchiving(false);
-          });
+            if (!ok) setArchiving(false)
+          })
         }}
         className={cn(
           "group/archive relative inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-emerald-500/45 bg-background py-[3px] pl-[3px] pr-3.5 text-[13px] font-medium text-foreground shadow-sm transition-[box-shadow,border-color,background-color] duration-200",
           "hover:border-emerald-500/75 hover:bg-accent hover:shadow-[0_2px_10px_-2px_rgba(16,185,129,0.3)]",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          archiving && "pointer-events-none opacity-70",
+          archiving && "pointer-events-none opacity-70"
         )}
       >
         <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
@@ -161,5 +161,5 @@ export function ArchiveChip({
         <span className="leading-5">{archiving ? "Archiving…" : "Archive"}</span>
       </button>
     </div>
-  );
+  )
 }

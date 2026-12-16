@@ -1,0 +1,8 @@
+# Dependencies whose install scripts may run (better-sqlite3 builds/unpacks its native addon for plugin tests)
+allowBuilds:
+  better-sqlite3: true
+
+# Vite+ ships its own Vite core; every package that asks for vite or vitest gets these
+overrides:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vitest: 5.1.2

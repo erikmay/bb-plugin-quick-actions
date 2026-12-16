@@ -1,0 +1,32 @@
+# Runs format, type-aware lint, typecheck, tests, changeset validation, and bb plugin build on every PR and push to main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: .node-version
+          cache: true
+      - run: pnpm check
+      - name: Build plugin bundle
+        env:
+          npm_config_ignore_scripts: "true"
+        run: npx --yes --package=bb-app@0.52.0 bb plugin build

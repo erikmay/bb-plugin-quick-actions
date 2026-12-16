@@ -1,0 +1,73 @@
+name: Release
+
+# Releases only commits that passed CI on main and contain at least one .changeset/*.md file.
+# Bumps package.json, updates CHANGELOG.md, tags vX.Y.Z, pushes atomically, and creates a GitHub Release.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Changesets
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Detect pending changesets
+        id: pending
+        run: |
+          if find .changeset -maxdepth 1 -name '*.md' ! -name 'README.md' | grep -q .; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No pending changesets — nothing to release."
+          fi
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.pending.outputs.found == 'true'
+        with:
+          node-version-file: .node-version
+
+      - name: Version, changelog, tag, and GitHub Release
+        if: steps.pending.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          VERSION="$(node scripts/release-version.ts)"
+          PLUGIN_ID="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).name.replace(/^@[^/]+\//, "").replace(/^bb-plugin-/, "")')"
+          echo "Releasing ${PLUGIN_ID} v${VERSION}"
+
+          awk '/^## /{n++; next} n==1' CHANGELOG.md > /tmp/release-notes.md
+          printf '\nInstall:\n\n```sh\nbb plugin install %s\n# or\nbb plugin install git:https://github.com/%s.git@^%s\n```\n' \
+            "$PLUGIN_ID" "$GITHUB_REPOSITORY" "$VERSION" >> /tmp/release-notes.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          git add -A
+          git commit -m "chore(release): v${VERSION}"
+          git tag -a "v${VERSION}" -m "v${VERSION}"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v${VERSION}"
+
+          gh release create "v${VERSION}" \
+            --title "v${VERSION}" \
+            --notes-file /tmp/release-notes.md
