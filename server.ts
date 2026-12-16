@@ -38,6 +38,17 @@ import {
   type ActionScores,
   type ShipDecision
 } from "./lib/decisions"
+import {
+  INLINE_DECISIONS_EXTRACT_METHOD,
+  MAX_INLINE_DECISIONS_CHARS,
+  decisionCardsPromptRules,
+  decisionsSignature,
+  dropSuggestionsCoveredByCards,
+  inlineDecisionsSchema,
+  mayContainDecisionCards,
+  type InlineDecision,
+  type InlineDecisions
+} from "./lib/inline-decisions"
 
 export const MAX_SUGGESTIONS = 4
 
@@ -161,8 +172,10 @@ const MAX_SUGGESTION_CHARS = 90
 /** How many of the user's latest messages show the model their style. */
 const USER_MESSAGES_FOR_STYLE = 3
 /** Bump when the suggestion prompt changes so cached suggestions are regenerated. */
-const PROMPT_VERSION = "9"
+const PROMPT_VERSION = "10"
 const MEMORY_CACHE_SIZE = 300
+/** How long a lookup of the Inline Decisions plugin holds; it can be switched on or off any time. */
+const INLINE_DECISIONS_DISCOVERY_TTL_MS = 30_000
 
 function replyHash(reply: string): string {
   return createHash("sha256").update(reply).digest("hex").slice(0, 24)
@@ -226,7 +239,14 @@ function clip(text: string, max: number): string {
   return `${text.slice(0, head)}\n[…]\n${text.slice(text.length - (max - head))}`
 }
 
-export function buildPrompt(args: { reply: string; userMessages: readonly string[]; title: string | null; count: number }): string {
+export function buildPrompt(args: {
+  reply: string
+  userMessages: readonly string[]
+  title: string | null
+  count: number
+  /** The reply's questions are Inline Decisions cards, shown as [Decision card: …] lines. */
+  decisionCards?: boolean
+}): string {
   // Approach after Qwen Code's follow-up suggestions (Apache-2.0), which model
   // Claude Code's prompt suggestions: predict what the user would type next,
   // in their own words, instead of what an assistant thinks they should do.
@@ -258,6 +278,7 @@ export function buildPrompt(args: { reply: string; userMessages: readonly string
     "",
     'Reply with only a JSON object: {"language": "<user\'s language>", "ship": true|false, "suggestions": ["…", "…"]}.'
   ]
+  if (args.decisionCards) parts.splice(parts.length - 1, 0, ...decisionCardsPromptRules(), "")
   if (args.userMessages.length > 0) {
     parts.push("", "<user_recent_messages>")
     for (const message of args.userMessages) {
@@ -579,6 +600,9 @@ export default async function plugin(bb: BbPluginApi) {
   const actionsKvKey = (threadId: string) => `actions:${threadId}`
 
   let poolRoute: { route: PoolRoute; until: number } | null = null
+  /** Which plugin serves Inline Decisions' extract RPC; null while it is off or not installed. */
+  let inlineDecisionsSource: { pluginId: string | null; until: number } | null = null
+  const inlineDecisionsMemory = new Map<string, InlineDecisions | null>()
 
   settings.onChange((next) => {
     current = next
@@ -605,6 +629,49 @@ export default async function plugin(bb: BbPluginApi) {
             .then((result) => (result.kind === "routed" ? result : null))
     poolRoute = { route, until: Date.now() + ACCOUNT_POOL_ROUTE_TTL_MS }
     return route
+  }
+
+  async function inlineDecisionsPluginId(): Promise<string | null> {
+    if (inlineDecisionsSource !== null && inlineDecisionsSource.until > Date.now()) return inlineDecisionsSource.pluginId
+    const [source] = await bb.sdk.plugins.experimental_discoverRpc({ method: INLINE_DECISIONS_EXTRACT_METHOD })
+    const pluginId = source?.pluginId ?? null
+    inlineDecisionsSource = { pluginId, until: Date.now() + INLINE_DECISIONS_DISCOVERY_TTL_MS }
+    return pluginId
+  }
+
+  /**
+   * The reply's Inline Decisions cards, or null when it has none or the
+   * Inline Decisions plugin is not on (then the cards show as plain code and
+   * suggestions may answer them as usual).
+   */
+  async function inlineDecisions(reply: string): Promise<InlineDecisions | null> {
+    if (!mayContainDecisionCards(reply) || reply.length > MAX_INLINE_DECISIONS_CHARS) return null
+    let pluginId: string | null
+    try {
+      pluginId = await inlineDecisionsPluginId()
+    } catch (error) {
+      bb.log.warn(`Inline Decisions discovery failed: ${errorMessage(error)}`)
+      return null
+    }
+    if (pluginId === null) return null
+    const memoKey = `${pluginId}:${replyHash(reply)}`
+    if (inlineDecisionsMemory.has(memoKey)) return inlineDecisionsMemory.get(memoKey) ?? null
+    try {
+      const result = await bb.sdk.plugins.callRpc({
+        pluginId,
+        method: INLINE_DECISIONS_EXTRACT_METHOD,
+        input: { markdown: reply },
+        outputSchema: inlineDecisionsSchema,
+        signal: AbortSignal.timeout(5_000)
+      })
+      const value = result.decisions.length > 0 ? result : null
+      rememberLru(inlineDecisionsMemory, memoKey, value)
+      return value
+    } catch (error) {
+      inlineDecisionsSource = null
+      bb.log.warn(`Inline Decisions extract failed: ${errorMessage(error)}`)
+      return null
+    }
   }
 
   async function environment(): Promise<NodeJS.ProcessEnv> {
@@ -664,16 +731,20 @@ export default async function plugin(bb: BbPluginApi) {
     reply: string
     userMessages: readonly string[]
     title: string | null
+    /** The reply's Inline Decisions cards; their choices are not offered again. */
+    cards: InlineDecisions | null
   }): Promise<{ suggestions: string[]; ship: boolean }> {
     const count = getCount()
+    const decisions: readonly InlineDecision[] = input.cards?.decisions ?? []
     const prompt = buildPrompt({
-      reply: clip(input.reply, MAX_REPLY_CHARS),
+      reply: clip(input.cards?.text ?? input.reply, MAX_REPLY_CHARS),
       userMessages: input.userMessages.map((message) => clip(message, MAX_PROMPT_CHARS)),
       title: input.title,
-      count
+      count,
+      decisionCards: decisions.length > 0
     })
     const raw = await complete(prompt, AbortSignal.timeout(45_000))
-    return { suggestions: parseSuggestions(raw, count), ship: parseShip(raw) }
+    return { suggestions: dropSuggestionsCoveredByCards(parseSuggestions(raw, count), decisions), ship: parseShip(raw) }
   }
 
   function currentDecisionConfig() {
@@ -782,9 +853,11 @@ export default async function plugin(bb: BbPluginApi) {
     }
 
     const key = replyHash(snapshot.latestReply)
+    // Open decision cards mean the thread waits for the user: never offer Archive.
+    const openCards = (await inlineDecisions(snapshot.latestReply)) !== null
     const cacheKey = createHash("sha256")
       .update(
-        `${DECISION_VERSION}\n${config.provider}\n${config.model}\n${current.ship}\n${current.monitor}\n${current.archive}\n${snapshot.stateFingerprint}`
+        `${DECISION_VERSION}\n${config.provider}\n${config.model}\n${current.ship}\n${current.monitor}\n${current.archive}\n${openCards}\n${snapshot.stateFingerprint}`
       )
       .digest("hex")
       .slice(0, 24)
@@ -815,7 +888,7 @@ export default async function plugin(bb: BbPluginApi) {
           model: resolvedModel,
           ship: current.ship ? resolved.ship : null,
           monitor: current.monitor && resolved.monitor,
-          archive: current.archive && resolved.archive,
+          archive: current.archive && resolved.archive && !openCards,
           scores: resolved.scores
         }
         const entry: ActionsCacheEntry = { cacheKey, result }
@@ -859,7 +932,11 @@ export default async function plugin(bb: BbPluginApi) {
 
     const key = replyHash(reply)
     const count = getCount()
-    const cacheKey = createHash("sha256").update(`${PROMPT_VERSION}\n${count}\n${current.model}\n${reply}`).digest("hex").slice(0, 24)
+    const cards = await inlineDecisions(reply)
+    const cacheKey = createHash("sha256")
+      .update(`${PROMPT_VERSION}\n${count}\n${current.model}\n${cards ? decisionsSignature(cards.decisions) : "-"}\n${reply}`)
+      .digest("hex")
+      .slice(0, 24)
 
     const hit = await cachedSuggestions(threadId)
     if (hit && hit.cacheKey === cacheKey) {
@@ -873,7 +950,7 @@ export default async function plugin(bb: BbPluginApi) {
     const work = (async (): Promise<SuggestionsResult> => {
       const startedAt = Date.now()
       const [userMessages, title] = await Promise.all([recentUserMessages(threadId), threadTitle(threadId)])
-      const { suggestions, ship } = await predictSuggestions({ reply, userMessages, title })
+      const { suggestions, ship } = await predictSuggestions({ reply, userMessages, title, cards })
       const entry: SuggestionsCacheEntry = { cacheKey, key, suggestions, ship }
       rememberLru(suggestionsMemory, threadId, entry)
       await bb.storage.kv.set(suggestionsKvKey(threadId), entry)
@@ -939,7 +1016,8 @@ export default async function plugin(bb: BbPluginApi) {
           const got = await predictSuggestions({
             reply: test.reply,
             userMessages: test.userMessages,
-            title: test.title ?? null
+            title: test.title ?? null,
+            cards: await inlineDecisions(test.reply)
           })
           suggestions = got.suggestions
           llmShip = got.ship

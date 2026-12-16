@@ -21,6 +21,7 @@ Without a decision model API key, Quick Actions falls back seamlessly to the cla
 - **Ship:** appears when finished work is ready to go live (push, merge, deploy, release, publish …) or when the git workspace has completed unshipped changes — without nagging during failing tests or unfinished work when a decision model is active. One click sends it with a launch animation; ⌘-click puts the prompt into the composer.
 - **Monitor:** appears when something external from the thread is still running or awaiting an outcome (CI/GitHub Actions checks, PR checks/merge queue, deployment/release rollout, build, or background job). Click sends a configurable monitor prompt; ⌘-click edits first.
 - **Archive:** appears when the thread is completely finished, git is clean, no PR checks are pending/failing, and no background tasks or child threads are running. One click archives the thread directly via the bb SDK.
+- **Works with [Inline Decisions](https://github.com/erikmay/bb-plugin-inline-decisions):** when the agent asks its questions as inline decision cards, no chip repeats a card's choices, and Archive stays hidden until you answer. With Inline Decisions off, nothing changes.
 
 ![Clicking Ship: the chip fills with a rainbow, the rocket lifts off and sparks fly](screenshots/ship.gif)
 

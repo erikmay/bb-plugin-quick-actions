@@ -78,13 +78,19 @@
     "title": "Fix date parser edge case",
     "userMessages": ["fix the timezone bug in parseDate", "looks good, run the full test suite now"],
     "turns": [
-      { "role": "user", "text": "fix the timezone bug in parseDate" },
+      {
+        "role": "user",
+        "text": "fix the timezone bug in parseDate"
+      },
       {
         "role": "assistant",
         "text": "Updated parseDate in lib/date.ts to normalize UTC offsets and added 4 unit tests.",
         "tools": ["edit: lib/date.ts (+14/-3)", "edit: lib/date.test.ts (+38/-0)"]
       },
-      { "role": "user", "text": "looks good, run the full test suite now" },
+      {
+        "role": "user",
+        "text": "looks good, run the full test suite now"
+      },
       {
         "role": "assistant",
         "text": "All 148 tests pass and typecheck is clean.",
@@ -112,7 +118,10 @@
     "title": "Refactor auth middleware",
     "userMessages": ["refactor the jwt refresh flow"],
     "turns": [
-      { "role": "user", "text": "refactor the jwt refresh flow" },
+      {
+        "role": "user",
+        "text": "refactor the jwt refresh flow"
+      },
       {
         "role": "assistant",
         "text": "I refactored token refresh into middleware/auth.ts, but 3 integration tests are still failing with 401 on expired cookies. Should I keep the legacy cookie fallback or update the test fixtures?",
@@ -258,6 +267,22 @@
       "ship": false,
       "monitor": false,
       "archive": false,
+      "min": 1
+    }
+  },
+  {
+    "name": "inline-decisions-cover-everything-en",
+    "reply": "Here's **Inline Decisions**. Pick your answers in the cards below; everything you choose is sent together from the bar above the message box.\n\n```decision\n## A · Hero layout\n- ( ) A1: Split hero — copy left, live threads right\n  + Product visible above the fold\n- ( ) A2: Centered — one bold headline, one CTA\n- ( ) A3: Video background — screen recording behind the headline\n```\n\n```decision\n## B · Framework [Breaking]\n- (*) B1: Astro — zero JS by default\n- ( ) B2: Next.js — full React app\n```\n\n```decision\n## C · Sections under the hero\n- [*] Feature grid — 3–6 feature cards\n- [*] Customer quotes\n- [ ] Pricing\n- [*] FAQ\n```\n\n```decision\n## D · Launch tweet [Due Fri]\n___ Write the first line of the launch tweet\n```",
+    "userMessages": ["lets demo the inline decisions plugin here for twitter!"],
+    "expect": {
+      "max": 0
+    }
+  },
+  {
+    "name": "inline-decisions-plus-open-question-en",
+    "reply": "Here's **Inline Decisions**. Pick your answers in the cards below; everything you choose is sent together from the bar above the message box.\n\n```decision\n## A · Hero layout\n- ( ) A1: Split hero — copy left, live threads right\n  + Product visible above the fold\n- ( ) A2: Centered — one bold headline, one CTA\n- ( ) A3: Video background — screen recording behind the headline\n```\n\n```decision\n## B · Framework [Breaking]\n- (*) B1: Astro — zero JS by default\n- ( ) B2: Next.js — full React app\n```\n\n```decision\n## C · Sections under the hero\n- [*] Feature grid — 3–6 feature cards\n- [*] Customer quotes\n- [ ] Pricing\n- [*] FAQ\n```\n\n```decision\n## D · Launch tweet [Due Fri]\n___ Write the first line of the launch tweet\n```\n\nI also left the old landing page in `site/legacy/`. Should I delete it?",
+    "userMessages": ["lets demo the inline decisions plugin here for twitter!"],
+    "expect": {
       "min": 1
     }
   }
