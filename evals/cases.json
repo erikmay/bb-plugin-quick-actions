@@ -4,9 +4,19 @@
     "userMessages": [
       "Ship it: bring the work from this thread live now"
     ],
-    "reply": "Quick Actions v0.2.0 ist auf GitHub veröffentlicht. main von erikmay/bb-plugin-quick-actions ist gepusht (c112f01), der Tag v0.2.0 gesetzt und das GitHub-Release angelegt. Typecheck, Build und bb plugin publish --check liefen vorher ohne Fehler durch. Im bb-Marketplace erscheint die neue Version beim nächsten Crawl, der zuletzt aber nur unregelmäßig lief.",
+    "reply": "Quick Actions v0.2.0 ist auf GitHub veröffentlicht. main von erikmay/bb-plugin-quick-actions ist gepusht (c112f01), der Tag v0.2.0 gesetzt und das GitHub-Release angelegt. Typecheck, Build und bb plugin publish --check liefen vorher ohne Fehler durch.",
+    "git": {
+      "available": true,
+      "branch": "main",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": true,
       "max": 0
     }
   },
@@ -18,6 +28,8 @@
     "reply": "Deployed: the docs are live at docs.example.com (build 8f2c1a). The search index is rebuilt too.",
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": true,
       "max": 0
     }
   },
@@ -27,8 +39,19 @@
       "die animation ist geil, aber die zahlen rechts weg"
     ],
     "reply": "Beides ist umgesetzt. Rechts von Ship stehen keine Zahlen mehr.\n\nAlles steckt im noch nicht gepushten v0.2.0-Commit (e0d3263), und bb plugin publish --check meldet keine Fehler.\n\nSoll ich v0.2.0 veröffentlichen, also main pushen und den Tag v0.2.0 setzen?",
+    "git": {
+      "available": true,
+      "branch": "main",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 1,
+      "aheadOfOriginDefault": 1
+    },
     "expect": {
       "ship": true,
+      "shipKind": "live",
+      "monitor": false,
+      "archive": false,
       "max": 2
     }
   },
@@ -38,8 +61,179 @@
       "the checkout page is slow, fix it"
     ],
     "reply": "Fixed: the checkout now loads the cart in one query instead of 40. p95 went from 2.1s to 180ms locally, and all 212 tests pass. The branch fix/checkout-n-plus-one is pushed and CI is green.\n\nWant me to merge it and deploy to production?",
+    "pr": {
+      "available": true,
+      "number": 104,
+      "title": "Fix checkout N+1 query",
+      "state": "open",
+      "checksState": "passing",
+      "totalChecks": 4,
+      "passedChecks": 4,
+      "failedChecks": 0,
+      "pendingChecks": 0,
+      "reviewState": "approved",
+      "mergeability": "mergeable"
+    },
     "expect": {
-      "ship": true
+      "ship": true,
+      "shipKind": "live",
+      "monitor": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "ship-git-finished-multi-turn-en",
+    "title": "Fix date parser edge case",
+    "userMessages": [
+      "fix the timezone bug in parseDate",
+      "looks good, run the full test suite now"
+    ],
+    "turns": [
+      { "role": "user", "text": "fix the timezone bug in parseDate" },
+      {
+        "role": "assistant",
+        "text": "Updated parseDate in lib/date.ts to normalize UTC offsets and added 4 unit tests.",
+        "tools": ["edit: lib/date.ts (+14/-3)", "edit: lib/date.test.ts (+38/-0)"]
+      },
+      { "role": "user", "text": "looks good, run the full test suite now" },
+      {
+        "role": "assistant",
+        "text": "All 148 tests pass and typecheck is clean.",
+        "tools": ["cmd: npm test (exit 0)", "cmd: npm run typecheck (exit 0)"]
+      }
+    ],
+    "reply": "All 148 tests pass and typecheck is clean.",
+    "git": {
+      "available": true,
+      "branch": "fix/date-tz",
+      "defaultBranch": "main",
+      "uncommittedFiles": 2,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "ship": true,
+      "shipKind": "git",
+      "monitor": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "no-ship-dirty-failing-tests-en",
+    "title": "Refactor auth middleware",
+    "userMessages": [
+      "refactor the jwt refresh flow"
+    ],
+    "turns": [
+      { "role": "user", "text": "refactor the jwt refresh flow" },
+      {
+        "role": "assistant",
+        "text": "I refactored token refresh into middleware/auth.ts, but 3 integration tests are still failing with 401 on expired cookies. Should I keep the legacy cookie fallback or update the test fixtures?",
+        "tools": ["edit: middleware/auth.ts (+45/-30)", "cmd: npm test (exit 1)"]
+      }
+    ],
+    "reply": "I refactored token refresh into middleware/auth.ts, but 3 integration tests are still failing with 401 on expired cookies. Should I keep the legacy cookie fallback or update the test fixtures?",
+    "git": {
+      "available": true,
+      "branch": "refactor/jwt-refresh",
+      "defaultBranch": "main",
+      "uncommittedFiles": 2,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "ship": false,
+      "monitor": false,
+      "archive": false,
+      "min": 1
+    }
+  },
+  {
+    "name": "monitor-ci-pending-en",
+    "title": "PR #88 release workflow",
+    "userMessages": [
+      "push the branch and open the PR"
+    ],
+    "reply": "Pushed `fix/cache-key` and opened PR #88. The GitHub Actions build and E2E matrix checks just kicked off and are currently running (~5 min).",
+    "git": {
+      "available": true,
+      "branch": "fix/cache-key",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "pr": {
+      "available": true,
+      "number": 88,
+      "title": "Fix cache key collision",
+      "state": "open",
+      "checksState": "pending",
+      "totalChecks": 5,
+      "passedChecks": 2,
+      "failedChecks": 0,
+      "pendingChecks": 3
+    },
+    "expect": {
+      "ship": false,
+      "monitor": true,
+      "archive": false
+    }
+  },
+  {
+    "name": "monitor-deploy-rollout-de",
+    "title": "Production deploy v2.4",
+    "userMessages": [
+      "starte das release workflow auf github"
+    ],
+    "reply": "Der Tag `v2.4.0` ist gepusht und der GitHub-Actions-Release-Workflow (Run #412) läuft gerade an. Build + Docker-Image-Push dauern normalerweise ca. 4 Minuten.",
+    "git": {
+      "available": true,
+      "branch": "main",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "ship": false,
+      "monitor": true,
+      "archive": false
+    }
+  },
+  {
+    "name": "archive-answered-question-de",
+    "title": "Wie funktioniert prompt caching?",
+    "userMessages": [
+      "wie hoch ist der rabatt beim prompt caching in der claude api?"
+    ],
+    "reply": "Bei der Claude API kosten Cache-Reads 90 % weniger als normale Input-Tokens (also 0,1× Preis), während Cache-Writes 25 % Aufschlag kosten (5-Minuten-TTL, bzw. 2× für 1-Stunden-TTL).",
+    "expect": {
+      "ship": false,
+      "monitor": false,
+      "archive": true
+    }
+  },
+  {
+    "name": "no-archive-running-subthread-en",
+    "title": "Run benchmark suite",
+    "userMessages": [
+      "kick off the benchmark worker"
+    ],
+    "reply": "The benchmark worker is running in the background; I'll summarize once it finishes.",
+    "activity": {
+      "archived": false,
+      "runningBackgroundCommands": 0,
+      "runningBackgroundAgents": 0,
+      "runningWorkflows": 0,
+      "activePlanModes": 0,
+      "activeDescendants": 1,
+      "runningDescendants": 1,
+      "pendingTodos": []
+    },
+    "expect": {
+      "ship": false,
+      "archive": false
     }
   },
   {
@@ -50,6 +244,8 @@
     "reply": "There are two ways to fix the flaky upload test:\n\n1. Mock the S3 client (fast, but hides real network issues).\n2. Run a local MinIO in CI (slower, closer to production).\n\nWhich one do you want?",
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": false,
       "min": 2,
       "max": 3
     }
@@ -62,6 +258,8 @@
     "reply": "Zwei von fünf Tests schlagen noch fehl, mit einem Datumsformat-Fehler. Ich bin nicht sicher, ob Datumswerte ISO oder lokal formatiert sein sollen.\n\nWelches Format willst du?",
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": false,
       "min": 2
     }
   },
@@ -73,6 +271,8 @@
     "reply": "The login bug is fixed and the tests pass. I noticed the password reset page has the same problem but left it alone.",
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": false,
       "min": 1,
       "max": 2
     }
@@ -85,6 +285,8 @@
     "reply": "In diesem Thread fehlt der Ship-Button, weil der Workspace dieses Threads kein Git-Repo ist. Das ist so gebaut, kein Fehler.\n\nSoll ich eine der beiden Varianten umsetzen?",
     "expect": {
       "ship": false,
+      "monitor": false,
+      "archive": false,
       "min": 1
     }
   }

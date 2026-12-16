@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-quick-actions",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -8,7 +8,10 @@
     "suggestions",
     "follow-up",
     "quick-replies",
-    "ship"
+    "ship",
+    "monitor",
+    "archive",
+    "decisions"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -16,7 +19,7 @@
   },
   "bb": {
     "name": "Quick Actions",
-    "description": "Get one-click replies and a Ship button above the composer. Click to send, hold ⌘ to edit first.",
+    "description": "Get one-click replies plus context-aware Ship, Monitor, and Archive chips above the composer. Click to act, hold ⌘ to edit first.",
     "branding": {
       "icon": "Zap"
     },
@@ -74,6 +77,7 @@
   "author": "Erik May (https://github.com/erikmay)",
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
+    "test": "node --test tests/*.test.ts",
     "build": "bb plugin build"
   }
 }

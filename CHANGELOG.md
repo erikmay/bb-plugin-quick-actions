@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+
+- Hybrid decision-model layer (`actions_get`): evaluates **Ship**, **Monitor**,
+  and **Archive** in ~150 ms using full thread context (up to 20 recent turns
+  with compact tool/command/file-change summaries, `bb--git` status,
+  `bb--github-pr-status`, running background tasks, and child threads).
+- Native zero-dependency adapters for OpenRouter (`google/gemini-decision-2`),
+  Google AI Studio (`gemini-decision-2`), and OpenAI Decisions (`gpt-6-luna`),
+  selectable via `decisionProvider` (`auto` / `openrouter` / `gemini` /
+  `openai` / `off`). Without a decision API key, the plugin falls back
+  seamlessly to the classic single-LLM Ship + `bb--git` check.
+- **Monitor chip:** appears when external CI, PR checks, deployments, releases,
+  builds, or background jobs from the thread are still running; click sends a
+  configurable `monitorPrompt` (⌘-click edits first).
+- **Archive chip:** appears when the thread is complete and deterministic
+  guardrails confirm git is clean, no PR checks are pending/failing, and no
+  background tasks or subthreads are running; one click archives immediately
+  via `sdk.threads.archive`.
+- Smoothed full-context **Ship** evaluation suppresses premature Ship chips
+  when tests are failing or work is still in progress.
+- Added `bb quick-actions actions`, `--mode all|decisions|suggestions` for
+  `bb quick-actions eval`, and unit tests (`npm test`).
+
 ## 0.3.1 - 2026-12-15
 
 - A failing `claude` call now reports the real reason, such as an

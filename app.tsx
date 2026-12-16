@@ -1,10 +1,14 @@
 // Quick Actions — frontend.
 //
-// A bare banner above the thread composer shows up to four suggested next
-// messages for the latest agent reply. Clicking a chip sends it right away;
-// holding ⌘ (Ctrl off macOS) switches the chips to "put into the composer".
-// Control+Shift+1…4 send suggestion 1…4 from the keyboard (macOS default).
-// When the workspace has changes to ship, a Ship chip leads the row (ship.tsx).
+// A bare banner above the thread composer shows:
+// 1. Fast fixed action chips evaluated with full thread context by a decision
+//    model: Ship, Monitor, and Archive.
+// 2. Up to four short suggested next messages written by the classic LLM.
+//
+// Clicking a message chip sends it right away; holding ⌘ (Ctrl off macOS)
+// switches message chips to "put into the composer". Archive clicks archive
+// the thread directly via the bb SDK. Control+Shift+1…4 send suggestion 1…4
+// from the keyboard (macOS default).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   definePluginApp,
@@ -14,7 +18,8 @@ import {
   useSdk,
   type PluginComposerApi,
 } from "@get-bb/plugin-sdk/app";
-import type { rpcContract } from "./server";
+import type { ActionsConfig, rpcContract } from "./server";
+import { ArchiveChip, MonitorChip, monitorPrompt } from "./actions";
 import { IS_MAC, ShipChip, shipPrompt, useShipState, type ShipTarget } from "./ship";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -33,30 +38,43 @@ function shortcutLabel(index: number): string | null {
 // ---------------------------------------------------------------------------
 // Per-thread state shared by the banner and the keyboard commands.
 
-interface ThreadSuggestions {
-  /** Hash of the agent reply they answer; null while none is known. */
-  key: string | null;
+interface ThreadQuickActionsState {
+  /** Reply hash for the latest decision-model action check. */
+  actionsKey: string | null;
+  actionsSource: "decision-model" | "fallback" | null;
+  decisionShip: ShipTarget | null;
+  monitor: boolean;
+  archive: boolean;
+  /** Reply hash for the latest LLM suggestions. */
+  suggestionsKey: string | null;
   suggestions: string[];
-  /** The reply offers to bring finished work live (shows the Ship chip). */
-  ship: boolean;
-  /** A reply key whose suggestions were used or dismissed; hidden until the next reply. */
+  /** Classic LLM ship flag (used only when actionsSource === "fallback"). */
+  fallbackShip: boolean;
+  /** Reply key whose quick actions were used or dismissed; hidden until the next reply. */
   consumedKey: string | null;
 }
 
-const store = new Map<string, ThreadSuggestions>();
+const EMPTY_THREAD_STATE: ThreadQuickActionsState = {
+  actionsKey: null,
+  actionsSource: null,
+  decisionShip: null,
+  monitor: false,
+  archive: false,
+  suggestionsKey: null,
+  suggestions: [],
+  fallbackShip: false,
+  consumedKey: null,
+};
+
+const store = new Map<string, ThreadQuickActionsState>();
 const listeners = new Set<() => void>();
 
-function readThread(threadId: string): ThreadSuggestions | undefined {
+function readThread(threadId: string): ThreadQuickActionsState | undefined {
   return store.get(threadId);
 }
 
-function writeThread(threadId: string, patch: Partial<ThreadSuggestions>) {
-  const current = store.get(threadId) ?? {
-    key: null,
-    suggestions: [],
-    ship: false,
-    consumedKey: null,
-  };
+function writeThread(threadId: string, patch: Partial<ThreadQuickActionsState>) {
+  const current = store.get(threadId) ?? EMPTY_THREAD_STATE;
   store.set(threadId, { ...current, ...patch });
   for (const listener of listeners) listener();
 }
@@ -68,20 +86,30 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Suggestions currently offered for a thread (empty once consumed). */
-function visibleSuggestions(state: ThreadSuggestions | undefined): string[] {
-  if (!state || state.key === null || state.key === state.consumedKey) return [];
+function visibleSuggestions(state: ThreadQuickActionsState | undefined): string[] {
+  if (!state || state.suggestionsKey === null || state.suggestionsKey === state.consumedKey) {
+    return [];
+  }
   return state.suggestions;
 }
 
-/** Whether the latest, unanswered reply offers to bring work live. */
-function shipOffered(state: ThreadSuggestions | undefined): boolean {
-  return !!state && state.key !== null && state.key !== state.consumedKey && state.ship;
+function actionsActive(state: ThreadQuickActionsState | undefined): boolean {
+  return !!state && state.actionsKey !== null && state.actionsKey !== state.consumedKey;
+}
+
+function fallbackShipOffered(state: ThreadQuickActionsState | undefined): boolean {
+  return (
+    !!state &&
+    state.suggestionsKey !== null &&
+    state.suggestionsKey !== state.consumedKey &&
+    state.fallbackShip
+  );
 }
 
 function markConsumed(threadId: string) {
   const state = readThread(threadId);
-  if (state?.key) writeThread(threadId, { consumedKey: state.key });
+  const key = state?.suggestionsKey ?? state?.actionsKey ?? null;
+  if (key) writeThread(threadId, { consumedKey: key });
 }
 
 function threadIdOf(composer: PluginComposerApi): string | null {
@@ -120,9 +148,27 @@ async function sendSuggestion(
     } as Parameters<typeof sdk.threads.send>[0]);
     return true;
   } catch (error) {
-    // Bring the suggestions back so the user can retry.
     writeThread(threadId, { consumedKey: consumedBefore });
     experimental_showErrorToast({ error, fallbackMessage: "Couldn't send the quick action" });
+    return false;
+  }
+}
+
+/** Immediately archive the current thread via the bb SDK. */
+async function archiveCurrentThread(
+  composer: PluginComposerApi,
+  sdk: ReturnType<typeof useSdk>,
+): Promise<boolean> {
+  const threadId = threadIdOf(composer);
+  if (threadId === null) return false;
+  const consumedBefore = readThread(threadId)?.consumedKey ?? null;
+  markConsumed(threadId);
+  try {
+    await sdk.threads.archive({ threadId });
+    return true;
+  } catch (error) {
+    writeThread(threadId, { consumedKey: consumedBefore });
+    experimental_showErrorToast({ error, fallbackMessage: "Couldn't archive the thread" });
     return false;
   }
 }
@@ -162,10 +208,17 @@ function useModifierHeld(): boolean {
   return held;
 }
 
-/** Fetch suggestions whenever the thread settles after a turn. */
-function useThreadSuggestions(composer: PluginComposerApi): {
+/**
+ * Fetch fast decision-model actions (~150 ms) and classic LLM suggestions
+ * (~1.5–3 s) in parallel whenever the thread settles after a turn.
+ */
+function useThreadQuickActions(composer: PluginComposerApi): {
+  actionsSource: "decision-model" | "fallback" | null;
+  decisionShip: ShipTarget | null;
+  monitor: boolean;
+  archive: boolean;
   suggestions: string[];
-  shipOffered: boolean;
+  fallbackShipOffered: boolean;
 } {
   const rpc = useRpc<typeof rpcContract>();
   const threadId = threadIdOf(composer);
@@ -175,65 +228,108 @@ function useThreadSuggestions(composer: PluginComposerApi): {
     () => (threadId ? readThread(threadId) : undefined),
     () => undefined,
   );
-  const request = useRef(0);
+  const actionsRequest = useRef(0);
+  const suggestionsRequest = useRef(0);
 
+  // Fast path: decision model for Monitor / Ship / Archive.
   useEffect(() => {
     if (threadId === null || isRunning) return;
-    const id = ++request.current;
+    const id = ++actionsRequest.current;
+    rpc.call("actions_get", { threadId }).then(
+      (result) => {
+        if (id !== actionsRequest.current) return;
+        writeThread(threadId, {
+          actionsKey: result.key,
+          actionsSource: result.source,
+          decisionShip: result.ship,
+          monitor: result.monitor,
+          archive: result.archive,
+        });
+      },
+      () => {
+        if (id !== actionsRequest.current) return;
+        writeThread(threadId, {
+          actionsSource: "fallback",
+          decisionShip: null,
+          monitor: false,
+          archive: false,
+        });
+      },
+    );
+    return () => {
+      actionsRequest.current++;
+    };
+  }, [rpc, threadId, isRunning]);
+
+  // Generative path: classic LLM follow-up suggestions.
+  useEffect(() => {
+    if (threadId === null || isRunning) return;
+    const id = ++suggestionsRequest.current;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const load = (attempt: number) => {
       rpc.call("suggestions_get", { threadId }).then(
         (result) => {
-          if (id !== request.current) return;
+          if (id !== suggestionsRequest.current) return;
           writeThread(threadId, {
-            key: result.key,
+            suggestionsKey: result.key,
             suggestions: result.suggestions.slice(0, MAX_SUGGESTIONS),
-            ship: result.ship,
+            fallbackShip: result.ship,
           });
         },
         () => {
-          // Generation failed (the plugin log has the reason); try once more.
-          if (id !== request.current || attempt > 0) return;
+          if (id !== suggestionsRequest.current || attempt > 0) return;
           retryTimer = setTimeout(() => load(attempt + 1), 4_000);
         },
       );
     };
     load(0);
     return () => {
-      request.current++;
+      suggestionsRequest.current++;
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [rpc, threadId, isRunning]);
 
-  // Anything the user sends answers the current reply: hide its suggestions.
+  // Anything the user sends answers the current reply: hide its quick actions.
   useEffect(() => {
     if (threadId === null) return;
     return composer.onSubmitted(() => markConsumed(threadId));
   }, [composer, threadId]);
 
-  if (isRunning) return { suggestions: [], shipOffered: false };
-  return { suggestions: visibleSuggestions(state), shipOffered: shipOffered(state) };
+  if (isRunning) {
+    return {
+      actionsSource: null,
+      decisionShip: null,
+      monitor: false,
+      archive: false,
+      suggestions: [],
+      fallbackShipOffered: false,
+    };
+  }
+
+  const active = actionsActive(state);
+  return {
+    actionsSource: state?.actionsSource ?? null,
+    decisionShip: active ? (state?.decisionShip ?? null) : null,
+    monitor: active && state?.monitor === true,
+    archive: active && state?.archive === true,
+    suggestions: visibleSuggestions(state),
+    fallbackShipOffered: fallbackShipOffered(state),
+  };
 }
 
-interface ShipConfig {
-  enabled: boolean;
-  prompt: string;
-  livePrompt: string;
-}
+/** The plugin's action settings; read once per page load (settings apply on reload). */
+let actionsConfigPromise: Promise<ActionsConfig> | null = null;
 
-/** The plugin's Ship settings; read once per page load (settings apply on reload). */
-let shipConfig: Promise<ShipConfig> | null = null;
-
-function useShipConfig(): ShipConfig | null {
+function useActionsConfig(): ActionsConfig | null {
   const rpc = useRpc<typeof rpcContract>();
-  const [config, setConfig] = useState<ShipConfig | null>(null);
+  const [config, setConfig] = useState<ActionsConfig | null>(null);
   useEffect(() => {
     let active = true;
-    shipConfig ??= rpc.call("ship_config_get", {}).catch((error: unknown) => {
-      shipConfig = null;
+    actionsConfigPromise ??= rpc.call("actions_config_get", {}).catch((error: unknown) => {
+      actionsConfigPromise = null;
       throw error;
     });
-    shipConfig.then(
+    actionsConfigPromise.then(
       (value) => active && setConfig(value),
       () => {},
     );
@@ -353,19 +449,38 @@ function SuggestionChip({
 function QuickActionsBanner() {
   const composer = useComposer();
   const sdk = useSdk();
-  const { suggestions, shipOffered } = useThreadSuggestions(composer);
+  const {
+    actionsSource,
+    decisionShip,
+    monitor,
+    archive,
+    suggestions,
+    fallbackShipOffered,
+  } = useThreadQuickActions(composer);
   const modifierHeld = useModifierHeld();
-  const config = useShipConfig();
-  const gitChanges = useShipState(threadIdOf(composer), config?.enabled === true, composer.isRunning);
-  // The agent's own offer wins: "the way you proposed" covers deploys and releases too.
+  const config = useActionsConfig();
+
+  // Only poll bb--git in the frontend when falling back from the decision model.
+  const useFallbackGit = config?.ship.enabled === true && actionsSource === "fallback";
+  const gitChanges = useShipState(threadIdOf(composer), useFallbackGit, composer.isRunning);
+
   const shipTarget: ShipTarget | null =
-    config?.enabled !== true || composer.isRunning
+    config?.ship.enabled !== true || composer.isRunning
       ? null
-      : shipOffered
-        ? { kind: "live" }
-        : gitChanges
-          ? { kind: "git", ...gitChanges }
+      : actionsSource === "decision-model"
+        ? decisionShip
+        : actionsSource === "fallback"
+          ? fallbackShipOffered
+            ? { kind: "live" }
+            : gitChanges
+              ? { kind: "git", ...gitChanges }
+              : null
           : null;
+
+  const showMonitor =
+    config?.monitor.enabled === true && !composer.isRunning && monitor;
+  const showArchive =
+    config?.archive.enabled === true && !composer.isRunning && archive;
 
   const activate = useCallback(
     (text: string, insert: boolean) => {
@@ -375,7 +490,10 @@ function QuickActionsBanner() {
     [composer, sdk],
   );
 
-  if (suggestions.length === 0 && shipTarget === null) return null;
+  if (suggestions.length === 0 && shipTarget === null && !showMonitor && !showArchive) {
+    return null;
+  }
+
   return (
     <div
       role="group"
@@ -387,9 +505,19 @@ function QuickActionsBanner() {
         <ShipChip
           target={shipTarget}
           insertMode={modifierHeld}
-          onSend={() => sendSuggestion(composer, sdk, shipPrompt(config, shipTarget))}
-          onInsert={() => insertSuggestion(composer, shipPrompt(config, shipTarget))}
+          onSend={() => sendSuggestion(composer, sdk, shipPrompt(config.ship, shipTarget))}
+          onInsert={() => insertSuggestion(composer, shipPrompt(config.ship, shipTarget))}
         />
+      ) : null}
+      {showMonitor && config ? (
+        <MonitorChip
+          insertMode={modifierHeld}
+          onSend={() => sendSuggestion(composer, sdk, monitorPrompt(config.monitor.prompt))}
+          onInsert={() => insertSuggestion(composer, monitorPrompt(config.monitor.prompt))}
+        />
+      ) : null}
+      {showArchive ? (
+        <ArchiveChip onArchive={() => archiveCurrentThread(composer, sdk)} />
       ) : null}
       {suggestions.map((text, index) => (
         <SuggestionChip
