@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-16
+
+### Minor Changes
+
+- Work with Inline Decisions: when the agent asks its questions as inline decision cards, suggestion chips no longer repeat a card's choices, and Archive stays hidden until the cards are answered. With Inline Decisions off, nothing changes.
+
 ## 0.4.0 - 2026-12-16
 
 - Hybrid decision-model layer (`actions_get`): evaluates **Ship**, **Monitor**,
