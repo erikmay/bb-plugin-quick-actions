@@ -474,10 +474,7 @@ export function ShipChip({
           {insertMode ? (
             <Icon name="ArrowDown" className="size-4 [&_*]:stroke-[2.75]" aria-hidden />
           ) : (
-            <span
-              ref={rocket}
-              className="flex transition-transform duration-300 ease-out group-hover/ship:-translate-y-px group-hover/ship:translate-x-px group-hover/ship:-rotate-12"
-            >
+            <span ref={rocket} className="flex">
               <RocketIcon />
             </span>
           )}

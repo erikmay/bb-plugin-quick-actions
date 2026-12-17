@@ -199,7 +199,6 @@ function PromptActionChip({
   gradient,
   borderClassName,
   hoverClassName,
-  iconHoverClassName,
   insertMode,
   shortcut,
   onSend,
@@ -213,7 +212,6 @@ function PromptActionChip({
   gradient?: string
   borderClassName?: string
   hoverClassName: string
-  iconHoverClassName?: string
   insertMode: boolean
   shortcut?: string | null
   onSend: () => Promise<boolean>
@@ -253,11 +251,7 @@ function PromptActionChip({
         )}
       >
         <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-          {insertMode ? (
-            <Icon name="ArrowDown" className="size-4 [&_*]:stroke-[2.75]" aria-hidden />
-          ) : (
-            <span className={cn("flex transition-transform duration-200 ease-out", iconHoverClassName)}>{icon}</span>
-          )}
+          {insertMode ? <Icon name="ArrowDown" className="size-4 [&_*]:stroke-[2.75]" aria-hidden /> : <span className="flex">{icon}</span>}
         </span>
         <span className="leading-5">{label}</span>
       </button>
@@ -353,7 +347,6 @@ export function FixChip({
       icon={<WrenchIcon />}
       gradient="linear-gradient(90deg, #f43f5e, #ef4444, #f97316)"
       hoverClassName="hover:shadow-[0_2px_12px_-2px_rgba(244,63,94,0.4)]"
-      iconHoverClassName="group-hover/action:-rotate-12"
       insertMode={insertMode}
       shortcut={shortcut}
       onSend={onSend}
@@ -382,7 +375,6 @@ export function VerifyChip({
       icon={<ShieldCheckIcon />}
       gradient="linear-gradient(90deg, #f59e0b, #eab308, #84cc16)"
       hoverClassName="hover:shadow-[0_2px_12px_-2px_rgba(245,158,11,0.4)]"
-      iconHoverClassName="group-hover/action:scale-105"
       insertMode={insertMode}
       shortcut={shortcut}
       onSend={onSend}
@@ -411,7 +403,6 @@ export function ImplementChip({
       icon={<PlayIcon />}
       gradient="linear-gradient(90deg, #6366f1, #8b5cf6, #a855f7)"
       hoverClassName="hover:shadow-[0_2px_12px_-2px_rgba(139,92,246,0.4)]"
-      iconHoverClassName="group-hover/action:translate-x-[1px]"
       insertMode={insertMode}
       shortcut={shortcut}
       onSend={onSend}
@@ -440,7 +431,6 @@ export function MonitorChip({
       icon={<RadarIcon />}
       gradient="linear-gradient(90deg, #0ea5e9, #06b6d4, #14b8a6)"
       hoverClassName="hover:shadow-[0_2px_12px_-2px_rgba(6,182,212,0.4)]"
-      iconHoverClassName="group-hover/action:rotate-12"
       insertMode={insertMode}
       shortcut={shortcut}
       onSend={onSend}
@@ -469,7 +459,6 @@ export function DiscardChip({
       icon={<UndoIcon />}
       borderClassName="border-orange-500/45"
       hoverClassName="hover:border-orange-500/75 hover:bg-accent hover:shadow-[0_2px_10px_-2px_rgba(249,115,22,0.28)]"
-      iconHoverClassName="group-hover/action:-rotate-12"
       insertMode={insertMode}
       shortcut={shortcut}
       onSend={onSend}
