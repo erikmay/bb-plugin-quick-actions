@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-quick-actions",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Offer quick, one-click follow-up actions for the agent's last reply above the bb composer.",
   "keywords": [
     "archive",

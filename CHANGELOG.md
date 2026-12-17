@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 - 2026-12-17
+
+### Patch Changes
+
+- Keep the Ship rocket icon and other action chip icons steady on hover (keeping the Ship launch animation on click).
+
 ## 0.6.0 - 2026-12-17
 
 ### Minor Changes
