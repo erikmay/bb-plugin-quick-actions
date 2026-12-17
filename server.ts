@@ -23,19 +23,24 @@ import {
   EMPTY_PR_CONTEXT,
   collectThreadContext,
   extractUserTurnText,
+  extractWorkspaceSignals,
   formatContextForDecision,
   type ContextTurn,
   type ThreadActivityContext,
   type ThreadGitContext,
-  type ThreadPrContext
+  type ThreadPrContext,
+  type ThreadWorkspaceSignals
 } from "./lib/context"
 import {
   DECISION_VERSION,
+  DEFAULT_THRESHOLDS,
   callDecisionModel,
   isDecisionProviderSetting,
   resolveActions,
   resolveDecisionConfig,
   type ActionScores,
+  type CompactDecision,
+  type FixDecision,
   type ShipDecision
 } from "./lib/decisions"
 import {
@@ -55,17 +60,44 @@ export const MAX_SUGGESTIONS = 4
 const shipDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("live") }),
   z.object({
+    kind: z.literal("pr"),
+    prNumber: z.number().int().positive(),
+    branch: z.string(),
+    title: z.string().optional()
+  }),
+  z.object({
     kind: z.literal("git"),
     branch: z.string(),
     changes: z.number().int().min(1)
   })
 ])
 
+const fixDecisionSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("ci"),
+    prNumber: z.number().int().positive().optional(),
+    failedChecks: z.number().int().min(0).optional()
+  }),
+  z.object({ kind: z.literal("local") })
+])
+
+const compactDecisionSchema = z.object({
+  usedPercent: z.number().int().min(0).max(100)
+})
+
 const actionScoresSchema = z.object({
   shipLive: z.number(),
   shipGit: z.number(),
+  fixErrors: z.number(),
+  verify: z.number(),
+  implement: z.number(),
   monitor: z.number(),
-  archive: z.number()
+  discard: z.number(),
+  archive: z.number(),
+  remember: z.number(),
+  logTask: z.number(),
+  compact: z.number(),
+  needsSuggestions: z.number()
 })
 
 const actionsSchema = z.object({
@@ -76,8 +108,17 @@ const actionsSchema = z.object({
   provider: z.string().nullable(),
   model: z.string().nullable(),
   ship: shipDecisionSchema.nullable(),
+  fix: fixDecisionSchema.nullable(),
+  verify: z.boolean(),
+  implement: z.boolean(),
   monitor: z.boolean(),
+  discard: z.boolean(),
   archive: z.boolean(),
+  compact: compactDecisionSchema.nullable(),
+  remember: z.boolean(),
+  logTask: z.boolean(),
+  /** True when the primary action or open inline decision cards cover the turn so Haiku can be skipped. */
+  skipSuggestions: z.boolean(),
   scores: actionScoresSchema.nullable()
 })
 export type ActionsResult = z.infer<typeof actionsSchema>
@@ -97,13 +138,41 @@ const actionsConfigSchema = z.object({
     prompt: z.string(),
     livePrompt: z.string()
   }),
+  fix: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
+  verify: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
+  implement: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
   monitor: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
+  discard: z.object({
     enabled: z.boolean(),
     prompt: z.string()
   }),
   archive: z.object({
     enabled: z.boolean()
-  })
+  }),
+  compact: z.object({
+    enabled: z.boolean()
+  }),
+  remember: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
+  logTask: z.object({
+    enabled: z.boolean(),
+    prompt: z.string()
+  }),
+  skipRedundantSuggestions: z.boolean()
 })
 export type ActionsConfig = z.infer<typeof actionsConfigSchema>
 
@@ -385,15 +454,29 @@ const evalCasesSchema = z.array(
         activePlanModes: z.number().int().min(0).default(0),
         activeDescendants: z.number().int().min(0).default(0),
         runningDescendants: z.number().int().min(0).default(0),
-        pendingTodos: z.array(z.string()).default([])
+        pendingTodos: z.array(z.string()).default([]),
+        contextUsedTokens: z.number().int().min(0).nullable().default(null),
+        contextWindowTokens: z.number().int().min(0).nullable().default(null),
+        contextUsageRatio: z.number().min(0).max(1).nullable().default(null),
+        compactionSuggested: z.boolean().default(false)
       })
       .optional(),
+    openInlineDecisions: z.boolean().optional(),
     expect: z
       .object({
         ship: z.boolean().optional(),
-        shipKind: z.enum(["live", "git"]).optional(),
+        shipKind: z.enum(["live", "pr", "git"]).optional(),
+        fix: z.boolean().optional(),
+        fixKind: z.enum(["ci", "local"]).optional(),
+        verify: z.boolean().optional(),
+        implement: z.boolean().optional(),
         monitor: z.boolean().optional(),
+        discard: z.boolean().optional(),
         archive: z.boolean().optional(),
+        compact: z.boolean().optional(),
+        remember: z.boolean().optional(),
+        logTask: z.boolean().optional(),
+        skipSuggestions: z.boolean().optional(),
         min: z.number().int().min(0).optional(),
         max: z.number().int().min(0).optional()
       })
@@ -418,17 +501,26 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return boxes.flatMap((box) => (box ? [box.value] : []))
 }
 
-function evalCaseToContext(test: EvalCase): {
+function evalCaseToContext(
+  test: EvalCase,
+  cards: InlineDecisions | null
+): {
   title: string | null
   turns: ContextTurn[]
   git: ThreadGitContext
   pr: ThreadPrContext
   activity: ThreadActivityContext
+  signals: ThreadWorkspaceSignals
+  openInlineDecisions: boolean
 } {
+  const openInlineDecisions = test.openInlineDecisions ?? (cards !== null || mayContainDecisionCards(test.reply))
+  const effectiveReply = cards?.text ?? test.reply
   const turns: ContextTurn[] =
     test.turns && test.turns.length > 0
-      ? [...test.turns]
-      : [...test.userMessages.map((text): ContextTurn => ({ role: "user", text })), { role: "assistant", text: test.reply }]
+      ? test.turns.map((turn, idx, all) =>
+          idx === all.length - 1 && turn.role === "assistant" && cards ? { ...turn, text: effectiveReply } : { ...turn }
+        )
+      : [...test.userMessages.map((text): ContextTurn => ({ role: "user", text })), { role: "assistant", text: effectiveReply }]
   const git: ThreadGitContext = test.git
     ? {
         ...test.git,
@@ -438,8 +530,9 @@ function evalCaseToContext(test: EvalCase): {
       }
     : { ...EMPTY_GIT_CONTEXT }
   const pr: ThreadPrContext = test.pr ? { ...test.pr } : { ...EMPTY_PR_CONTEXT }
-  const activity: ThreadActivityContext = test.activity ? { ...test.activity } : { ...EMPTY_ACTIVITY_CONTEXT }
-  return { title: test.title ?? null, turns, git, pr, activity }
+  const activity: ThreadActivityContext = test.activity ? { ...EMPTY_ACTIVITY_CONTEXT, ...test.activity } : { ...EMPTY_ACTIVITY_CONTEXT }
+  const signals = extractWorkspaceSignals(turns)
+  return { title: test.title ?? null, turns, git, pr, activity, signals, openInlineDecisions }
 }
 
 interface SuggestionsCacheEntry {
@@ -466,12 +559,97 @@ function rememberLru<V>(map: Map<string, V>, key: string, value: V) {
 
 function formatScores(scores: ActionScores | null): string {
   if (!scores) return ""
-  return ` (shipLive=${scores.shipLive.toFixed(2)} shipGit=${scores.shipGit.toFixed(2)} monitor=${scores.monitor.toFixed(2)} archive=${scores.archive.toFixed(2)})`
+  const entries: Array<[string, number]> = [
+    ["shipLive", scores.shipLive],
+    ["shipGit", scores.shipGit],
+    ["fix", scores.fixErrors],
+    ["verify", scores.verify],
+    ["impl", scores.implement],
+    ["mon", scores.monitor],
+    ["disc", scores.discard],
+    ["arch", scores.archive],
+    ["mem", scores.remember],
+    ["task", scores.logTask],
+    ["comp", scores.compact],
+    ["sug", scores.needsSuggestions]
+  ]
+  const notable = entries.filter(([key, value]) => value >= 0.25 || key === "sug")
+  const list = notable.length > 0 ? notable : entries.slice(0, 4)
+  return ` (${list.map(([key, value]) => `${key}=${value.toFixed(2)}`).join(" ")})`
 }
 
 function formatShipTag(ship: ShipDecision | null): string | null {
   if (!ship) return null
-  return ship.kind === "live" ? "[Ship:live]" : `[Ship:git(${ship.changes}→${ship.branch})]`
+  if (ship.kind === "live") return "[Ship:live]"
+  if (ship.kind === "pr") return `[Ship:pr(#${ship.prNumber})]`
+  return `[Ship:git(${ship.changes}→${ship.branch})]`
+}
+
+function formatFixTag(fix: FixDecision | null): string | null {
+  if (!fix) return null
+  if (fix.kind === "ci") {
+    return fix.prNumber !== undefined ? `[Fix:ci(#${fix.prNumber})]` : "[Fix:ci]"
+  }
+  return "[Fix:local]"
+}
+
+function formatCompactTag(compact: CompactDecision | null): string | null {
+  if (!compact) return null
+  return `[Compact(${compact.usedPercent}%)]`
+}
+
+function formatActionTags(actions: {
+  ship: ShipDecision | null
+  fix: FixDecision | null
+  verify: boolean
+  implement: boolean
+  monitor: boolean
+  discard: boolean
+  archive: boolean
+  compact: CompactDecision | null
+  remember: boolean
+  logTask: boolean
+  skipSuggestions?: boolean
+}): string[] {
+  return [
+    formatFixTag(actions.fix),
+    formatShipTag(actions.ship),
+    actions.verify ? "[Verify]" : null,
+    actions.implement ? "[Implement]" : null,
+    actions.monitor ? "[Monitor]" : null,
+    actions.discard ? "[Discard]" : null,
+    actions.archive ? "[Archive]" : null,
+    formatCompactTag(actions.compact),
+    actions.remember ? "[Remember]" : null,
+    actions.logTask ? "[LogTask]" : null,
+    actions.skipSuggestions ? "(skip-llm)" : null
+  ].filter((tag): tag is string => tag !== null)
+}
+
+function emptyActionsResult(input: {
+  key: string | null
+  source: "decision-model" | "fallback"
+  provider: string | null
+  model: string | null
+}): ActionsResult {
+  return {
+    key: input.key,
+    source: input.source,
+    provider: input.provider,
+    model: input.model,
+    ship: null,
+    fix: null,
+    verify: false,
+    implement: false,
+    monitor: false,
+    discard: false,
+    archive: false,
+    compact: null,
+    remember: false,
+    logTask: false,
+    skipSuggestions: false,
+    scores: null
+  }
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -511,7 +689,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "select",
       label: "Decision model provider",
       description:
-        "Fast decision model used to evaluate Monitor, Ship and Archive with full thread context (recent turns, git, PR and running tasks). Auto uses GEMINI_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY when present.",
+        "Fast decision model used to evaluate lifecycle and utility chips (Fix, Ship, Verify, Implement, Monitor, Discard, Archive, Compact, Remember, Log Task) with full thread context. Auto uses GEMINI_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY when present.",
       options: ["auto", "openrouter", "gemini", "openai", "off"],
       experimental_optionLabels: {
         auto: "Auto (detect from key / env)",
@@ -546,7 +724,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "boolean",
       label: "Ship button",
       description:
-        "Show a Ship chip when finished work can go live (push, merge, deploy, release, publish …) or the git workspace has finished unshipped changes.",
+        "Show a Ship / Merge PR chip when finished work can go live (push, merge, deploy, release, publish …) or the git workspace has verified unshipped changes.",
       default: true
     },
     shipLivePrompt: {
@@ -565,6 +743,46 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_multiline: true,
       default: ""
     },
+    fix: {
+      type: "boolean",
+      label: "Fix CI / Fix button",
+      description: "Show a Fix CI or Fix chip when PR checks are failing or tests/build failed without a blocking user question.",
+      default: true
+    },
+    fixPrompt: {
+      type: "string",
+      label: "Fix prompt",
+      description: "Optional override for the message Fix / Fix CI sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
+    verify: {
+      type: "boolean",
+      label: "Verify button",
+      description:
+        "Show a Verify chip when code was edited in this thread without running tests, typecheck, lint, or build after the final edit.",
+      default: true
+    },
+    verifyPrompt: {
+      type: "string",
+      label: "Verify prompt",
+      description: "Optional override for the message Verify sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
+    implement: {
+      type: "boolean",
+      label: "Implement button",
+      description: "Show an Implement chip when the agent presented a concrete plan ready to execute with no open blockers.",
+      default: true
+    },
+    implementPrompt: {
+      type: "string",
+      label: "Implement prompt",
+      description: "Optional override for the message Implement sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
     monitor: {
       type: "boolean",
       label: "Monitor button",
@@ -580,10 +798,65 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_multiline: true,
       default: ""
     },
+    discard: {
+      type: "boolean",
+      label: "Discard button",
+      description: "Show a Discard chip when an experiment or spike was abandoned while uncommitted changes remain in git.",
+      default: true
+    },
+    discardPrompt: {
+      type: "string",
+      label: "Discard prompt",
+      description: "Optional override for the message Discard sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
     archive: {
       type: "boolean",
       label: "Archive button",
       description: "Show a one-click Archive chip when the thread is completely finished, git is clean, and nothing is still running.",
+      default: true
+    },
+    compact: {
+      type: "boolean",
+      label: "Compact button",
+      description:
+        "Show a one-click Compact chip when context usage is high (≥ 60% or compaction offered) and the thread reached a clean milestone.",
+      default: true
+    },
+    remember: {
+      type: "boolean",
+      label: "Remember button",
+      description:
+        "Show a Remember chip when the thread surfaced a durable preference, correction, or gotcha worth saving via bb memory / AGENTS.md.",
+      default: true
+    },
+    rememberPrompt: {
+      type: "string",
+      label: "Remember prompt",
+      description: "Optional override for the message Remember sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
+    logTask: {
+      type: "boolean",
+      label: "Log Task button",
+      description:
+        "Show a Log Task chip when the agent flagged a concrete out-of-scope bug or deferred follow-up worth capturing in bb tasks.",
+      default: true
+    },
+    logTaskPrompt: {
+      type: "string",
+      label: "Log Task prompt",
+      description: "Optional override for the message Log Task sends. Empty uses the built-in prompt.",
+      experimental_multiline: true,
+      default: ""
+    },
+    skipRedundantSuggestions: {
+      type: "boolean",
+      label: "Skip redundant reply suggestions",
+      description:
+        "Skip the slower Claude suggestion call when the decision model confirms a primary action chip or Inline Decisions cards already cover the reply.",
       default: true
     }
   })
@@ -777,9 +1050,13 @@ export default async function plugin(bb: BbPluginApi) {
     const hit = actionsMemory.get(threadId)
     if (hit) return hit
     const stored = await bb.storage.kv.get<ActionsCacheEntry>(actionsKvKey(threadId))
-    if (stored && typeof stored.cacheKey === "string" && stored.result && typeof stored.result.source === "string") {
-      rememberLru(actionsMemory, threadId, stored)
-      return stored
+    if (stored && typeof stored.cacheKey === "string") {
+      const parsed = actionsSchema.safeParse(stored.result)
+      if (parsed.success) {
+        const entry: ActionsCacheEntry = { cacheKey: stored.cacheKey, result: parsed.data }
+        rememberLru(actionsMemory, threadId, entry)
+        return entry
+      }
     }
     return null
   }
@@ -815,24 +1092,31 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  /** Fast full-context decision model pass for Ship / Monitor / Archive. */
+  /** Fast full-context decision model pass for lifecycle & utility chips. */
   async function evaluateActions(threadId: string): Promise<ActionsResult> {
     const config = currentDecisionConfig()
-    const anyActionEnabled = current.ship || current.monitor || current.archive
+    const anyActionEnabled =
+      current.ship ||
+      current.fix ||
+      current.verify ||
+      current.implement ||
+      current.monitor ||
+      current.discard ||
+      current.archive ||
+      current.compact ||
+      current.remember ||
+      current.logTask ||
+      current.skipRedundantSuggestions
 
     if (!config || !anyActionEnabled) {
       const { output } = await bb.sdk.threads.output({ threadId })
       const reply = output?.trim() ?? ""
-      return {
+      return emptyActionsResult({
         key: reply ? replyHash(reply) : null,
         source: "fallback",
         provider: null,
-        model: null,
-        ship: null,
-        monitor: false,
-        archive: false,
-        scores: null
-      }
+        model: null
+      })
     }
 
     const snapshot = await collectThreadContext(bb, threadId, {
@@ -840,25 +1124,33 @@ export default async function plugin(bb: BbPluginApi) {
       maxPromptChars: MAX_PROMPT_CHARS
     })
     if (!snapshot) {
-      return {
+      return emptyActionsResult({
         key: null,
         source: "decision-model",
         provider: config.provider,
-        model: config.model,
-        ship: null,
-        monitor: false,
-        archive: false,
-        scores: null
-      }
+        model: config.model
+      })
     }
 
     const key = replyHash(snapshot.latestReply)
-    // Open decision cards mean the thread waits for the user: never offer Archive.
-    const openCards = (await inlineDecisions(snapshot.latestReply)) !== null
+    // Open decision cards mean the thread waits for the user in the cards UI.
+    const cards = await inlineDecisions(snapshot.latestReply)
+    const openCards = cards !== null
+    const settingsSignature = [
+      current.ship,
+      current.fix,
+      current.verify,
+      current.implement,
+      current.monitor,
+      current.discard,
+      current.archive,
+      current.compact,
+      current.remember,
+      current.logTask,
+      current.skipRedundantSuggestions
+    ].join(",")
     const cacheKey = createHash("sha256")
-      .update(
-        `${DECISION_VERSION}\n${config.provider}\n${config.model}\n${current.ship}\n${current.monitor}\n${current.archive}\n${openCards}\n${snapshot.stateFingerprint}`
-      )
+      .update(`${DECISION_VERSION}\n${config.provider}\n${config.model}\n${settingsSignature}\n${openCards}\n${snapshot.stateFingerprint}`)
       .digest("hex")
       .slice(0, 24)
 
@@ -871,7 +1163,17 @@ export default async function plugin(bb: BbPluginApi) {
 
     const work = (async (): Promise<ActionsResult> => {
       try {
-        const contextText = formatContextForDecision(snapshot)
+        const turnsForDecision =
+          cards !== null
+            ? snapshot.turns.map((turn, idx, all) =>
+                idx === all.length - 1 && turn.role === "assistant" ? { ...turn, text: cards.text } : turn
+              )
+            : snapshot.turns
+        const contextText = formatContextForDecision({
+          ...snapshot,
+          turns: turnsForDecision,
+          openInlineDecisions: openCards
+        })
         const { scores, resolvedModel, latencyMs } = await callDecisionModel(config, contextText, {
           signal: AbortSignal.timeout(12_000)
         })
@@ -879,40 +1181,60 @@ export default async function plugin(bb: BbPluginApi) {
           scores,
           git: snapshot.git,
           pr: snapshot.pr,
-          activity: snapshot.activity
+          activity: snapshot.activity,
+          signals: snapshot.signals,
+          openCards
         })
+        const ship = current.ship ? resolved.ship : null
+        const fix = current.fix ? resolved.fix : null
+        const verify = current.verify && resolved.verify
+        const implement = current.implement && resolved.implement
+        const monitor = current.monitor && resolved.monitor
+        const discard = current.discard && resolved.discard
+        const archive = current.archive && resolved.archive
+        const compact = current.compact ? resolved.compact : null
+        const remember = current.remember && resolved.remember
+        const logTask = current.logTask && resolved.logTask
+        const hasActivePrimary = fix !== null || ship !== null || verify || implement || monitor || discard || archive
+        const skipSuggestions =
+          current.skipRedundantSuggestions &&
+          (openCards || hasActivePrimary) &&
+          resolved.scores.needsSuggestions < DEFAULT_THRESHOLDS.needsSuggestions
+
         const result: ActionsResult = {
           key,
           source: "decision-model",
           provider: config.provider,
           model: resolvedModel,
-          ship: current.ship ? resolved.ship : null,
-          monitor: current.monitor && resolved.monitor,
-          archive: current.archive && resolved.archive && !openCards,
+          ship,
+          fix,
+          verify,
+          implement,
+          monitor,
+          discard,
+          archive,
+          compact,
+          remember,
+          logTask,
+          skipSuggestions,
           scores: resolved.scores
         }
         const entry: ActionsCacheEntry = { cacheKey, result }
         rememberLru(actionsMemory, threadId, entry)
         await bb.storage.kv.set(actionsKvKey(threadId), entry)
-        const tags = [formatShipTag(result.ship), result.monitor ? "[Monitor]" : null, result.archive ? "[Archive]" : null]
-          .filter(Boolean)
-          .join(" ")
+        const tags = formatActionTags(result).join(" ")
         bb.log.info(
           `${threadId}: actions ${tags || "(none)"} via ${config.provider}/${resolvedModel} in ${latencyMs}ms${formatScores(scores)}`
         )
         return result
       } catch (error) {
         bb.log.warn(`${threadId}: decision model failed (${config.provider}/${config.model}), using fallback: ${errorMessage(error)}`)
-        return {
+        return emptyActionsResult({
           key,
           source: "fallback",
           provider: config.provider,
-          model: config.model,
-          ship: null,
-          monitor: false,
-          archive: false,
-          scores: null
-        }
+          model: config.model
+        })
       }
     })()
 
@@ -984,17 +1306,26 @@ export default async function plugin(bb: BbPluginApi) {
 
     const results = await mapLimit(cases, 3, async (test) => {
       try {
+        const cards = await inlineDecisions(test.reply)
         const problems: string[] = []
         let suggestions: string[] = []
         let llmShip = false
         let decisionShip: ShipDecision | null = null
+        let fix: FixDecision | null = null
+        let verify = false
+        let implement = false
         let monitor = false
+        let discard = false
         let archive = false
+        let compact: CompactDecision | null = null
+        let remember = false
+        let logTask = false
+        let skipSuggestions = false
         let scores: ActionScores | null = null
         let decisionLatencyMs: number | null = null
 
         if (decisionConfig && mode !== "suggestions") {
-          const ctx = evalCaseToContext(test)
+          const ctx = evalCaseToContext(test, cards)
           const text = formatContextForDecision(ctx)
           const call = await callDecisionModel(decisionConfig, text, {
             signal: AbortSignal.timeout(15_000)
@@ -1003,11 +1334,21 @@ export default async function plugin(bb: BbPluginApi) {
             scores: call.scores,
             git: ctx.git,
             pr: ctx.pr,
-            activity: ctx.activity
+            activity: ctx.activity,
+            signals: ctx.signals,
+            openCards: ctx.openInlineDecisions
           })
           decisionShip = resolved.ship
+          fix = resolved.fix
+          verify = resolved.verify
+          implement = resolved.implement
           monitor = resolved.monitor
+          discard = resolved.discard
           archive = resolved.archive
+          compact = resolved.compact
+          remember = resolved.remember
+          logTask = resolved.logTask
+          skipSuggestions = resolved.skipSuggestions
           scores = resolved.scores
           decisionLatencyMs = call.latencyMs
         }
@@ -1017,7 +1358,7 @@ export default async function plugin(bb: BbPluginApi) {
             reply: test.reply,
             userMessages: test.userMessages,
             title: test.title ?? null,
-            cards: await inlineDecisions(test.reply)
+            cards
           })
           suggestions = got.suggestions
           llmShip = got.ship
@@ -1025,22 +1366,65 @@ export default async function plugin(bb: BbPluginApi) {
 
         const checkDecisionShip = decisionConfig && mode !== "suggestions"
         const effectiveShip = checkDecisionShip ? decisionShip !== null : llmShip
-        const { ship, shipKind, monitor: expectMonitor, archive: expectArchive, min, max } = test.expect
+        const {
+          ship,
+          shipKind,
+          fix: expectFix,
+          fixKind,
+          verify: expectVerify,
+          implement: expectImplement,
+          monitor: expectMonitor,
+          discard: expectDiscard,
+          archive: expectArchive,
+          compact: expectCompact,
+          remember: expectRemember,
+          logTask: expectLogTask,
+          skipSuggestions: expectSkipSuggestions,
+          min,
+          max
+        } = test.expect
 
-        // `shipKind: "git"` relies on workspace git status, which only the
-        // full-context decision model evaluates (classic LLM checks reply only).
-        const checkShipHere = ship !== undefined && (checkDecisionShip || shipKind !== "git")
+        // `shipKind: "git" | "pr"` relies on workspace git/PR status, which only
+        // the full-context decision model evaluates (classic LLM checks reply only).
+        const checkShipHere = ship !== undefined && (checkDecisionShip || (shipKind !== "git" && shipKind !== "pr"))
         if (checkShipHere && effectiveShip !== ship) {
           problems.push(`ship ${effectiveShip}, expected ${ship}`)
         }
         if (shipKind !== undefined && checkDecisionShip && decisionShip?.kind !== shipKind) {
           problems.push(`shipKind ${decisionShip?.kind ?? "none"}, expected ${shipKind}`)
         }
+        if (expectFix !== undefined && checkDecisionShip && (fix !== null) !== expectFix) {
+          problems.push(`fix ${fix !== null}, expected ${expectFix}`)
+        }
+        if (fixKind !== undefined && checkDecisionShip && fix?.kind !== fixKind) {
+          problems.push(`fixKind ${fix?.kind ?? "none"}, expected ${fixKind}`)
+        }
+        if (expectVerify !== undefined && checkDecisionShip && verify !== expectVerify) {
+          problems.push(`verify ${verify}, expected ${expectVerify}`)
+        }
+        if (expectImplement !== undefined && checkDecisionShip && implement !== expectImplement) {
+          problems.push(`implement ${implement}, expected ${expectImplement}`)
+        }
         if (expectMonitor !== undefined && checkDecisionShip && monitor !== expectMonitor) {
           problems.push(`monitor ${monitor}, expected ${expectMonitor}`)
         }
+        if (expectDiscard !== undefined && checkDecisionShip && discard !== expectDiscard) {
+          problems.push(`discard ${discard}, expected ${expectDiscard}`)
+        }
         if (expectArchive !== undefined && checkDecisionShip && archive !== expectArchive) {
           problems.push(`archive ${archive}, expected ${expectArchive}`)
+        }
+        if (expectCompact !== undefined && checkDecisionShip && (compact !== null) !== expectCompact) {
+          problems.push(`compact ${compact !== null}, expected ${expectCompact}`)
+        }
+        if (expectRemember !== undefined && checkDecisionShip && remember !== expectRemember) {
+          problems.push(`remember ${remember}, expected ${expectRemember}`)
+        }
+        if (expectLogTask !== undefined && checkDecisionShip && logTask !== expectLogTask) {
+          problems.push(`logTask ${logTask}, expected ${expectLogTask}`)
+        }
+        if (expectSkipSuggestions !== undefined && checkDecisionShip && skipSuggestions !== expectSkipSuggestions) {
+          problems.push(`skipSuggestions ${skipSuggestions}, expected ${expectSkipSuggestions}`)
         }
         if (mode !== "decisions") {
           if (min !== undefined && suggestions.length < min) {
@@ -1056,8 +1440,16 @@ export default async function plugin(bb: BbPluginApi) {
           suggestions,
           ship: effectiveShip,
           shipDecision: decisionShip,
+          fix,
+          verify,
+          implement,
           monitor,
+          discard,
           archive,
+          compact,
+          remember,
+          logTask,
+          skipSuggestions,
           scores,
           decisionLatencyMs,
           problems
@@ -1068,8 +1460,16 @@ export default async function plugin(bb: BbPluginApi) {
           suggestions: [],
           ship: false,
           shipDecision: null,
+          fix: null,
+          verify: false,
+          implement: false,
           monitor: false,
+          discard: false,
           archive: false,
+          compact: null,
+          remember: false,
+          logTask: false,
+          skipSuggestions: false,
           scores: null,
           decisionLatencyMs: null,
           problems: [`failed: ${errorMessage(error)}`]
@@ -1078,13 +1478,19 @@ export default async function plugin(bb: BbPluginApi) {
     })
 
     const lines = results.map((result) => {
-      const chips = [
-        result.shipDecision ? formatShipTag(result.shipDecision) : result.ship ? "[Ship]" : null,
-        result.monitor ? "[Monitor]" : null,
-        result.archive ? "[Archive]" : null
-      ]
-        .filter(Boolean)
-        .join(" ")
+      const chips = formatActionTags({
+        ship: result.shipDecision ?? (result.ship ? { kind: "live" } : null),
+        fix: result.fix,
+        verify: result.verify,
+        implement: result.implement,
+        monitor: result.monitor,
+        discard: result.discard,
+        archive: result.archive,
+        compact: result.compact,
+        remember: result.remember,
+        logTask: result.logTask,
+        skipSuggestions: result.skipSuggestions
+      }).join(" ")
       const sugText =
         mode === "decisions"
           ? ""
@@ -1117,13 +1523,41 @@ export default async function plugin(bb: BbPluginApi) {
         prompt: current.shipPrompt,
         livePrompt: current.shipLivePrompt
       },
+      fix: {
+        enabled: current.fix,
+        prompt: current.fixPrompt
+      },
+      verify: {
+        enabled: current.verify,
+        prompt: current.verifyPrompt
+      },
+      implement: {
+        enabled: current.implement,
+        prompt: current.implementPrompt
+      },
       monitor: {
         enabled: current.monitor,
         prompt: current.monitorPrompt
       },
+      discard: {
+        enabled: current.discard,
+        prompt: current.discardPrompt
+      },
       archive: {
         enabled: current.archive
-      }
+      },
+      compact: {
+        enabled: current.compact
+      },
+      remember: {
+        enabled: current.remember,
+        prompt: current.rememberPrompt
+      },
+      logTask: {
+        enabled: current.logTask,
+        prompt: current.logTaskPrompt
+      },
+      skipRedundantSuggestions: current.skipRedundantSuggestions
     }),
     ship_config_get: () => ({
       enabled: current.ship,
@@ -1141,7 +1575,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.cli.register({
     name: "quick-actions",
-    summary: "Show quick actions (Monitor, Ship, Archive + suggested replies) for a thread, or run evals",
+    summary:
+      "Show quick actions (Fix, Ship, Verify, Implement, Monitor, Discard, Archive, Compact, Remember, Log Task + replies) or run evals",
     commands: [
       {
         name: "suggest",
@@ -1150,7 +1585,7 @@ export default async function plugin(bb: BbPluginApi) {
       },
       {
         name: "actions",
-        summary: "Evaluate Monitor, Ship and Archive for a thread with the decision model and full context",
+        summary: "Evaluate all lifecycle and utility chips for a thread with the decision model and full context",
         usage: "bb quick-actions actions [thread-id] [--json]"
       },
       {
@@ -1226,13 +1661,12 @@ export default async function plugin(bb: BbPluginApi) {
               ? `Source: ${result.provider}/${result.model}`
               : "Source: fallback (no decision model active)"
           )
-          const active = [formatShipTag(result.ship), result.monitor ? "[Monitor]" : null, result.archive ? "[Archive]" : null].filter(
-            Boolean
-          )
+          const active = formatActionTags(result)
           lines.push(`Actions: ${active.length > 0 ? active.join(" ") : "(none)"}`)
           if (result.scores) {
+            const s = result.scores
             lines.push(
-              `Scores: shipLive=${result.scores.shipLive.toFixed(3)} shipGit=${result.scores.shipGit.toFixed(3)} monitor=${result.scores.monitor.toFixed(3)} archive=${result.scores.archive.toFixed(3)}`
+              `Scores: shipLive=${s.shipLive.toFixed(3)} shipGit=${s.shipGit.toFixed(3)} fix=${s.fixErrors.toFixed(3)} verify=${s.verify.toFixed(3)} implement=${s.implement.toFixed(3)} monitor=${s.monitor.toFixed(3)} discard=${s.discard.toFixed(3)} archive=${s.archive.toFixed(3)} compact=${s.compact.toFixed(3)} remember=${s.remember.toFixed(3)} logTask=${s.logTask.toFixed(3)} needsSuggestions=${s.needsSuggestions.toFixed(3)}`
             )
           }
           return { exitCode: 0, stdout: lines.join("\n") }
@@ -1250,7 +1684,11 @@ export default async function plugin(bb: BbPluginApi) {
         return { exitCode: 1, stderr: `No thread id given.\n${usage}` }
       }
       try {
-        const [actions, suggestions] = await Promise.all([evaluateActions(threadId), generateSuggestions(threadId)])
+        const actions = await evaluateActions(threadId)
+        const suggestions =
+          actions.source === "decision-model" && actions.skipSuggestions
+            ? { key: actions.key, suggestions: [], ship: false }
+            : await generateSuggestions(threadId)
         const effectiveShip = actions.source === "decision-model" ? actions.ship !== null : suggestions.ship
         if (json) {
           return {
@@ -1268,20 +1706,39 @@ export default async function plugin(bb: BbPluginApi) {
         }
         const lines: string[] = []
         if (actions.source === "decision-model") {
+          if (actions.fix) {
+            lines.push(
+              actions.fix.kind === "ci"
+                ? `Fix CI: PR ${actions.fix.prNumber ? `#${actions.fix.prNumber} ` : ""}checks are failing`
+                : "Fix: failing tests, build, or errors"
+            )
+          }
           if (actions.ship) {
             lines.push(
               actions.ship.kind === "live"
                 ? "Ship: ready to go live"
-                : `Ship: ${actions.ship.changes} git changes → origin/${actions.ship.branch}`
+                : actions.ship.kind === "pr"
+                  ? `Merge PR: PR #${actions.ship.prNumber} is green and mergeable`
+                  : `Ship: ${actions.ship.changes} git changes → origin/${actions.ship.branch}`
             )
           }
+          if (actions.verify) lines.push("Verify: code edited without running verification yet")
+          if (actions.implement) lines.push("Implement: concrete plan ready to execute")
           if (actions.monitor) lines.push("Monitor: external work still in progress")
+          if (actions.discard) lines.push("Discard: abandoned experiment with uncommitted changes")
           if (actions.archive) lines.push("Archive: thread is ready to archive")
+          if (actions.compact) lines.push(`Compact: context ${actions.compact.usedPercent}% full at clean breakpoint`)
+          if (actions.remember) lines.push("Remember: durable preference or lesson worth saving")
+          if (actions.logTask) lines.push("Log Task: out-of-scope follow-up worth tracking")
         } else if (suggestions.ship) {
           lines.push("Ship: ready to go live")
         }
         if (suggestions.suggestions.length === 0) {
-          lines.push("No suggestions for the latest reply.")
+          lines.push(
+            actions.source === "decision-model" && actions.skipSuggestions
+              ? "Suggestions skipped (covered by quick action)."
+              : "No suggestions for the latest reply."
+          )
         } else {
           for (const [index, text] of suggestions.suggestions.entries()) {
             lines.push(`${index + 1}. ${text}`)

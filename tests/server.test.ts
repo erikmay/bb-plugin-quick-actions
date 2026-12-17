@@ -36,8 +36,16 @@ describe("quick-actions backend", () => {
     const config = rpcContract.actions_config_get.output.parse(await harness.behavior.callRpc("actions_config_get", {}))
     expect(config).toEqual({
       ship: { enabled: true, prompt: "", livePrompt: "" },
+      fix: { enabled: true, prompt: "" },
+      verify: { enabled: true, prompt: "" },
+      implement: { enabled: true, prompt: "" },
       monitor: { enabled: true, prompt: "" },
-      archive: { enabled: true }
+      discard: { enabled: true, prompt: "" },
+      archive: { enabled: true },
+      compact: { enabled: true },
+      remember: { enabled: true, prompt: "" },
+      logTask: { enabled: true, prompt: "" },
+      skipRedundantSuggestions: true
     })
 
     const shipConfig = rpcContract.ship_config_get.output.parse(await harness.behavior.callRpc("ship_config_get", {}))

@@ -55,7 +55,10 @@ export interface ShipState {
 /** What a Ship click brings live. */
 export type ShipTarget =
   /** The agent offered to bring its finished work live. */
-  { kind: "live" } | ({ kind: "git" } & ShipState)
+  | { kind: "live" }
+  /** An open PR has passing checks and is ready to merge. */
+  | { kind: "pr"; prNumber: number; branch: string; title?: string }
+  | ({ kind: "git" } & ShipState)
 
 const gitStatusRowSchema = z.object({
   outcome: z.string().optional(),
@@ -169,8 +172,15 @@ export const DEFAULT_SHIP_PROMPT = `Ship this thread's work to origin/{branch}:
 
 export const DEFAULT_LIVE_PROMPT = `Ship it: bring the work from this thread live now, the way you proposed (for example push, merge, release, publish or deploy). Run the checks that belong to it first and stop if one fails. Then tell me in one or two sentences what went live and where.`
 
+export const DEFAULT_PR_SHIP_PROMPT = `Merge PR #{prNumber} into {branch} now: verify checks are green and mergeable first, merge it cleanly (cleaning up the remote branch if appropriate), and report in one or two sentences what shipped.`
+
 export function shipPrompt(config: { prompt: string; livePrompt: string }, target: ShipTarget): string {
   if (target.kind === "live") return config.livePrompt.trim() || DEFAULT_LIVE_PROMPT
+  if (target.kind === "pr") {
+    return (config.livePrompt.trim() || DEFAULT_PR_SHIP_PROMPT)
+      .replaceAll("{prNumber}", String(target.prNumber))
+      .replaceAll("{branch}", target.branch)
+  }
   return (config.prompt.trim() || DEFAULT_SHIP_PROMPT).replaceAll("{branch}", target.branch)
 }
 
@@ -333,11 +343,13 @@ function RocketIcon() {
 export function ShipChip({
   target,
   insertMode,
+  shortcut,
   onSend,
   onInsert
 }: {
   target: ShipTarget
   insertMode: boolean
+  shortcut?: string | null
   /** Resolves false when sending failed, so the chip resets for a retry. */
   onSend: () => Promise<boolean>
   onInsert: () => void
@@ -405,17 +417,20 @@ export function ShipChip({
     }, SEND_AFTER_MS)
   }
 
+  const label = target.kind === "pr" ? "Merge PR" : "Ship"
   const summary =
     target.kind === "live"
       ? "Ship: bring this live"
-      : `Ship ${target.changes} ${target.changes === 1 ? "change" : "changes"} to origin/${target.branch}`
+      : target.kind === "pr"
+        ? `Merge PR #${target.prNumber}${target.title ? `: ${target.title}` : ""}`
+        : `Ship ${target.changes} ${target.changes === 1 ? "change" : "changes"} to origin/${target.branch}`
   return (
     <div className="relative shrink-0">
       <button
         ref={button}
         type="button"
         data-quick-actions-ship=""
-        aria-label={insertMode ? "Put the ship prompt into the composer" : summary}
+        aria-label={insertMode ? `Put the ${label.toLowerCase()} prompt into the composer` : summary}
         title={insertMode ? undefined : summary}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
@@ -442,7 +457,7 @@ export function ShipChip({
         >
           {/* A white copy of the label, so the text turns white right where the fill is. */}
           <span className="size-6 shrink-0" />
-          <span className="leading-5">Ship</span>
+          <span className="leading-5">{label}</span>
         </span>
         <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-full">
           <span
@@ -467,8 +482,13 @@ export function ShipChip({
             </span>
           )}
         </span>
-        <span className="leading-5">Ship</span>
+        <span className="leading-5">{label}</span>
       </button>
+      {insertMode && shortcut ? (
+        <span className="pointer-events-none absolute -top-3 right-2 z-10 rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground shadow-sm">
+          {shortcut}
+        </span>
+      ) : null}
     </div>
   )
 }

@@ -57,6 +57,18 @@ export interface ThreadActivityContext {
   activeDescendants: number
   runningDescendants: number
   pendingTodos: string[]
+  contextUsedTokens: number | null
+  contextWindowTokens: number | null
+  contextUsageRatio: number | null
+  compactionSuggested: boolean
+}
+
+export interface ThreadWorkspaceSignals {
+  hasCodeEdits: boolean
+  verifiedAfterLastEdit: boolean
+  hasRecentCommandFailure: boolean
+  alreadySavedMemory: boolean
+  alreadyLoggedTask: boolean
 }
 
 export interface ContextTurn {
@@ -74,6 +86,7 @@ export interface ThreadContextSnapshot {
   git: ThreadGitContext
   pr: ThreadPrContext
   activity: ThreadActivityContext
+  signals: ThreadWorkspaceSignals
   /** Compact hash of reply + state signals for action cache keying. */
   stateFingerprint: string
 }
@@ -102,7 +115,19 @@ export const EMPTY_ACTIVITY_CONTEXT: ThreadActivityContext = {
   activePlanModes: 0,
   activeDescendants: 0,
   runningDescendants: 0,
-  pendingTodos: []
+  pendingTodos: [],
+  contextUsedTokens: null,
+  contextWindowTokens: null,
+  contextUsageRatio: null,
+  compactionSuggested: false
+}
+
+export const EMPTY_WORKSPACE_SIGNALS: ThreadWorkspaceSignals = {
+  hasCodeEdits: false,
+  verifiedAfterLastEdit: false,
+  hasRecentCommandFailure: false,
+  alreadySavedMemory: false,
+  alreadyLoggedTask: false
 }
 
 export function clipMiddle(text: string, max: number): string {
@@ -451,6 +476,107 @@ async function readPrContext(bb: BbPluginApi, environmentId: string): Promise<Th
 }
 
 // ---------------------------------------------------------------------------
+// Deterministic workspace signal extraction from turn tool summaries
+
+const VERIFICATION_COMMAND_RE =
+  /\b(test|tests|check|typecheck|tsc|lint|build|vitest|jest|pytest|playwright|cypress|eval|verify|mypy|ruff|eslint|biome|oxlint|clippy|vet|spec|publish\s+--check|vp\s+(?:check|test|lint|build))\b/i
+const READ_ONLY_COMMAND_RE = /^\s*(git\s+(?:status|diff|log|branch|show)|ls|pwd|cat|head|tail|grep|rg|find|wc)\b/i
+const DOC_ONLY_PATH_RE = /\.(?:md|mdx|txt|rst|adoc)$/i
+const MEMORY_FILE_RE = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i
+const MEMORY_CMD_RE = /\bbb\s+memory\s+(?:add|update|set)\b/i
+const TASK_CMD_RE = /\bbb\s+tasks?\s+(?:create|add|new)\b/i
+
+function parseCommandTool(tool: string): { command: string; exitCode: number | null; status: string | null } | null {
+  if (!tool.startsWith("cmd: ")) return null
+  let rest = tool.slice(5)
+  let status: string | null = null
+  const statusMatch = /\s+\[([^\]]+)\]$/.exec(rest)
+  if (statusMatch) {
+    status = statusMatch[1] ?? null
+    rest = rest.slice(0, statusMatch.index)
+  }
+  let exitCode: number | null = null
+  const exitMatch = /\s+\(exit\s+(-?\d+)\)$/.exec(rest)
+  if (exitMatch) {
+    exitCode = Number(exitMatch[1])
+    rest = rest.slice(0, exitMatch.index)
+  }
+  return { command: rest.trim(), exitCode, status }
+}
+
+function parseEditPath(tool: string): string | null {
+  if (!tool.startsWith("edit: ")) return null
+  const rest = tool.slice(6)
+  const trimmed = rest.replace(/\s+\(\+\d+\/-\d+\)(?:\s+\[[^\]]+\])?$/, "").replace(/\s+\[[^\]]+\]$/, "")
+  return trimmed.trim() || null
+}
+
+/**
+ * Derive deterministic workspace execution signals from summarized tool rows:
+ * - whether non-doc code/config files were edited
+ * - whether a passing verification command ran after the final code edit
+ * - whether the latest assistant turn still has an unresolved command failure
+ * - whether memory or tasks were already persisted in this thread
+ */
+export function extractWorkspaceSignals(turns: readonly ContextTurn[]): ThreadWorkspaceSignals {
+  let hasCodeEdits = false
+  let verifiedAfterLastEdit = false
+  let alreadySavedMemory = false
+  let alreadyLoggedTask = false
+
+  for (const turn of turns) {
+    if (!turn.tools) continue
+    for (const tool of turn.tools) {
+      const editPath = parseEditPath(tool)
+      if (editPath !== null) {
+        if (MEMORY_FILE_RE.test(editPath)) alreadySavedMemory = true
+        if (!DOC_ONLY_PATH_RE.test(editPath)) {
+          hasCodeEdits = true
+          verifiedAfterLastEdit = false
+        }
+        continue
+      }
+      const cmd = parseCommandTool(tool)
+      if (cmd !== null) {
+        if (MEMORY_CMD_RE.test(cmd.command)) alreadySavedMemory = true
+        if (TASK_CMD_RE.test(cmd.command)) alreadyLoggedTask = true
+        if (hasCodeEdits && cmd.exitCode === 0 && VERIFICATION_COMMAND_RE.test(cmd.command)) {
+          verifiedAfterLastEdit = true
+        }
+      }
+    }
+  }
+
+  let hasRecentCommandFailure = false
+  const latestAssistant = [...turns].reverse().find((turn) => turn.role === "assistant")
+  if (latestAssistant?.tools) {
+    let verifyFailed = false
+    let otherFailed = false
+    for (const tool of latestAssistant.tools) {
+      const cmd = parseCommandTool(tool)
+      if (cmd === null || cmd.exitCode === null) continue
+      const isVerify = VERIFICATION_COMMAND_RE.test(cmd.command)
+      if (cmd.exitCode !== 0) {
+        if (isVerify) verifyFailed = true
+        else otherFailed = true
+      } else {
+        if (isVerify) verifyFailed = false
+        else if (!READ_ONLY_COMMAND_RE.test(cmd.command)) otherFailed = false
+      }
+    }
+    hasRecentCommandFailure = verifyFailed || otherFailed
+  }
+
+  return {
+    hasCodeEdits,
+    verifiedAfterLastEdit,
+    hasRecentCommandFailure,
+    alreadySavedMemory,
+    alreadyLoggedTask
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Context formatting & fingerprinting
 
 export function buildStateFingerprint(input: {
@@ -458,7 +584,11 @@ export function buildStateFingerprint(input: {
   git: ThreadGitContext
   pr: ThreadPrContext
   activity: ThreadActivityContext
+  signals?: ThreadWorkspaceSignals
+  openInlineDecisions?: boolean
 }): string {
+  const contextBucket =
+    input.activity.contextUsageRatio !== null ? Math.floor(Math.max(0, Math.min(1, input.activity.contextUsageRatio)) * 20) : null
   const payload = JSON.stringify({
     reply: input.latestReply,
     git: input.git.available
@@ -487,10 +617,23 @@ export function buildStateFingerprint(input: {
       bc: input.activity.runningBackgroundCommands,
       ba: input.activity.runningBackgroundAgents,
       wf: input.activity.runningWorkflows,
+      pm: input.activity.activePlanModes,
       rd: input.activity.runningDescendants,
       ad: input.activity.activeDescendants,
-      td: input.activity.pendingTodos.length
-    }
+      td: input.activity.pendingTodos.length,
+      cb: contextBucket,
+      cs: input.activity.compactionSuggested
+    },
+    sig: input.signals
+      ? {
+          ce: input.signals.hasCodeEdits,
+          ve: input.signals.verifiedAfterLastEdit,
+          cf: input.signals.hasRecentCommandFailure,
+          sm: input.signals.alreadySavedMemory,
+          lt: input.signals.alreadyLoggedTask
+        }
+      : null,
+    cards: Boolean(input.openInlineDecisions)
   })
   return createHash("sha256").update(payload).digest("hex").slice(0, 24)
 }
@@ -501,18 +644,35 @@ export function buildStateFingerprint(input: {
  * `maxChars` (~40k chars by default).
  */
 export function formatContextForDecision(
-  snapshot: Pick<ThreadContextSnapshot, "title" | "turns" | "git" | "pr" | "activity">,
+  snapshot: Pick<ThreadContextSnapshot, "title" | "turns" | "git" | "pr" | "activity"> & {
+    signals?: ThreadWorkspaceSignals
+    openInlineDecisions?: boolean
+  },
   maxChars = MAX_CONTEXT_CHARS
 ): string {
+  const signals = snapshot.signals ?? extractWorkspaceSignals(snapshot.turns)
   const headerLines: string[] = ["<thread_state>"]
   if (snapshot.title) headerLines.push(`title: ${snapshot.title}`)
   headerLines.push(`archived: ${snapshot.activity.archived}`)
+  headerLines.push(`plan_mode_active: ${snapshot.activity.activePlanModes > 0}`)
+  headerLines.push(`open_inline_decision_cards: ${Boolean(snapshot.openInlineDecisions)}`)
   headerLines.push(
     `running_background_commands: ${snapshot.activity.runningBackgroundCommands}`,
     `running_background_agents: ${snapshot.activity.runningBackgroundAgents}`,
     `running_workflows: ${snapshot.activity.runningWorkflows}`,
     `active_child_threads: ${snapshot.activity.activeDescendants} (running: ${snapshot.activity.runningDescendants})`
   )
+  if (snapshot.activity.contextUsageRatio !== null) {
+    const pct = Math.round(snapshot.activity.contextUsageRatio * 100)
+    const detail =
+      snapshot.activity.contextUsedTokens !== null && snapshot.activity.contextWindowTokens !== null
+        ? ` (${snapshot.activity.contextUsedTokens}/${snapshot.activity.contextWindowTokens} tokens)`
+        : ""
+    headerLines.push(`context_window_usage: ${pct}%${detail}`)
+  }
+  if (snapshot.activity.compactionSuggested) {
+    headerLines.push("compaction_offered: true")
+  }
   if (snapshot.activity.pendingTodos.length > 0) {
     headerLines.push(
       `open_todos: ${snapshot.activity.pendingTodos
@@ -522,6 +682,17 @@ export function formatContextForDecision(
     )
   }
   headerLines.push("</thread_state>")
+
+  headerLines.push(
+    "",
+    "<workspace_signals>",
+    `has_code_edits: ${signals.hasCodeEdits}`,
+    `verified_after_last_edit: ${signals.verifiedAfterLastEdit}`,
+    `recent_command_failure: ${signals.hasRecentCommandFailure}`,
+    `already_saved_memory: ${signals.alreadySavedMemory}`,
+    `already_logged_task: ${signals.alreadyLoggedTask}`,
+    "</workspace_signals>"
+  )
 
   headerLines.push("", "<git_status>")
   if (!snapshot.git.available) {
@@ -637,6 +808,16 @@ export async function collectThreadContext(
       .filter((item) => item.status !== "completed" && item.text.trim() !== "")
       .map((item) => item.text.trim()) ?? []
 
+  const usage = timeline?.contextWindowUsage
+  const contextUsedTokens = typeof usage?.usedTokens === "number" && Number.isFinite(usage.usedTokens) ? usage.usedTokens : null
+  const contextWindowTokens =
+    typeof usage?.modelContextWindow === "number" && Number.isFinite(usage.modelContextWindow) && usage.modelContextWindow > 0
+      ? usage.modelContextWindow
+      : null
+  const contextUsageRatio =
+    contextUsedTokens !== null && contextWindowTokens !== null ? Math.max(0, Math.min(1, contextUsedTokens / contextWindowTokens)) : null
+  const compactionSuggested = typeof usage?.compactionOfferAt === "string" && usage.compactionOfferAt.trim() !== ""
+
   const activity: ThreadActivityContext = {
     archived: thread?.archivedAt !== null && thread?.archivedAt !== undefined,
     runningBackgroundCommands: timelineBackgroundCount,
@@ -645,11 +826,18 @@ export async function collectThreadContext(
     activePlanModes: timeline?.activePromptMode?.mode === "plan" ? 1 : 0,
     activeDescendants: descendantsInfo.active,
     runningDescendants: descendantsInfo.running,
-    pendingTodos
+    pendingTodos,
+    contextUsedTokens,
+    contextWindowTokens,
+    contextUsageRatio,
+    compactionSuggested
   }
 
+  const trimmedTurns = turns.slice(-MAX_CONTEXT_TURNS)
+  const signals = extractWorkspaceSignals(trimmedTurns)
+
   // Extract recent user messages for Claude style matching (oldest first).
-  let userMessages = turns
+  let userMessages = trimmedTurns
     .filter((t) => t.role === "user" && t.text.trim() !== "")
     .slice(-maxStyleMessages)
     .map((t) => clipMiddle(t.text, maxPromptChars))
@@ -658,17 +846,18 @@ export async function collectThreadContext(
     userMessages = await readFallbackUserMessages(bb, threadId, maxStyleMessages, maxPromptChars)
   }
 
-  const stateFingerprint = buildStateFingerprint({ latestReply, git, pr, activity })
+  const stateFingerprint = buildStateFingerprint({ latestReply, git, pr, activity, signals })
 
   return {
     threadId,
     title,
     latestReply,
     userMessages,
-    turns: turns.slice(-MAX_CONTEXT_TURNS),
+    turns: trimmedTurns,
     git,
     pr,
     activity,
+    signals,
     stateFingerprint
   }
 }

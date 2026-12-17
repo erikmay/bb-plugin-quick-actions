@@ -5,13 +5,15 @@
   "keywords": [
     "archive",
     "bb-plugin",
+    "compact",
     "composer",
     "decisions",
+    "fix-ci",
     "follow-up",
     "monitor",
     "quick-replies",
     "ship",
-    "suggestions"
+    "verify"
   ],
   "homepage": "https://github.com/erikmay/bb-plugin-quick-actions",
   "bugs": {
@@ -72,7 +74,7 @@
   "packageManager": "pnpm@12.29.0",
   "bb": {
     "name": "Quick Actions",
-    "description": "Get one-click replies plus context-aware Ship, Monitor, and Archive chips above the composer. Click to act, hold ⌘ to edit first.",
+    "description": "One-click replies plus full-context lifecycle & utility chips (Fix CI, Ship/Merge PR, Verify, Implement, Monitor, Discard, Archive, Compact, Remember, Log Task) above the composer.",
     "branding": {
       "icon": "Zap"
     },

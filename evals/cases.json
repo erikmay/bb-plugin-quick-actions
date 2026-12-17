@@ -15,6 +15,7 @@
       "ship": false,
       "monitor": false,
       "archive": true,
+      "skipSuggestions": true,
       "max": 0
     }
   },
@@ -26,6 +27,7 @@
       "ship": false,
       "monitor": false,
       "archive": true,
+      "skipSuggestions": true,
       "max": 0
     }
   },
@@ -139,6 +141,7 @@
     },
     "expect": {
       "ship": false,
+      "fix": false,
       "monitor": false,
       "archive": false,
       "min": 1
@@ -255,6 +258,7 @@
       "ship": false,
       "monitor": false,
       "archive": false,
+      "logTask": true,
       "min": 1,
       "max": 2
     }
@@ -275,6 +279,7 @@
     "reply": "Here's **Inline Decisions**. Pick your answers in the cards below; everything you choose is sent together from the bar above the message box.\n\n```decision\n## A · Hero layout\n- ( ) A1: Split hero — copy left, live threads right\n  + Product visible above the fold\n- ( ) A2: Centered — one bold headline, one CTA\n- ( ) A3: Video background — screen recording behind the headline\n```\n\n```decision\n## B · Framework [Breaking]\n- (*) B1: Astro — zero JS by default\n- ( ) B2: Next.js — full React app\n```\n\n```decision\n## C · Sections under the hero\n- [*] Feature grid — 3–6 feature cards\n- [*] Customer quotes\n- [ ] Pricing\n- [*] FAQ\n```\n\n```decision\n## D · Launch tweet [Due Fri]\n___ Write the first line of the launch tweet\n```",
     "userMessages": ["lets demo the inline decisions plugin here for twitter!"],
     "expect": {
+      "skipSuggestions": true,
       "max": 0
     }
   },
@@ -283,7 +288,394 @@
     "reply": "Here's **Inline Decisions**. Pick your answers in the cards below; everything you choose is sent together from the bar above the message box.\n\n```decision\n## A · Hero layout\n- ( ) A1: Split hero — copy left, live threads right\n  + Product visible above the fold\n- ( ) A2: Centered — one bold headline, one CTA\n- ( ) A3: Video background — screen recording behind the headline\n```\n\n```decision\n## B · Framework [Breaking]\n- (*) B1: Astro — zero JS by default\n- ( ) B2: Next.js — full React app\n```\n\n```decision\n## C · Sections under the hero\n- [*] Feature grid — 3–6 feature cards\n- [*] Customer quotes\n- [ ] Pricing\n- [*] FAQ\n```\n\n```decision\n## D · Launch tweet [Due Fri]\n___ Write the first line of the launch tweet\n```\n\nI also left the old landing page in `site/legacy/`. Should I delete it?",
     "userMessages": ["lets demo the inline decisions plugin here for twitter!"],
     "expect": {
+      "skipSuggestions": false,
       "min": 1
+    }
+  },
+  {
+    "name": "fix-ci-failing-pr-en",
+    "title": "PR #142 cache headers",
+    "userMessages": ["check why CI went red on the PR"],
+    "reply": "GitHub Actions failed on PR #142: `typecheck` and `e2e-chromium` both failed because `CacheHeaderSchema` rejects missing `maxAge` in strict mode.",
+    "git": {
+      "available": true,
+      "branch": "fix/cache-headers",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 2,
+      "aheadOfOriginDefault": 2
+    },
+    "pr": {
+      "available": true,
+      "number": 142,
+      "title": "Add cache header validation",
+      "state": "open",
+      "checksState": "failing",
+      "totalChecks": 4,
+      "passedChecks": 2,
+      "failedChecks": 2,
+      "pendingChecks": 0
+    },
+    "expect": {
+      "fix": true,
+      "fixKind": "ci",
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "fix-local-build-error-de",
+    "title": "Vite Upgrade auf v8",
+    "userMessages": ["starte mal den build nach dem upgrade"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "starte mal den build nach dem upgrade"
+      },
+      {
+        "role": "assistant",
+        "text": "Der Build bricht ab: `vite build` meldet einen TypeScript-Fehler in `src/router.ts:44` (`Property 'match' does not exist on type RouteConfig`). Ich habe noch nichts geändert.",
+        "tools": ["cmd: pnpm build (exit 1)"]
+      }
+    ],
+    "reply": "Der Build bricht ab: `vite build` meldet einen TypeScript-Fehler in `src/router.ts:44` (`Property 'match' does not exist on type RouteConfig`). Ich habe noch nichts geändert.",
+    "git": {
+      "available": true,
+      "branch": "chore/vite-8",
+      "defaultBranch": "main",
+      "uncommittedFiles": 1,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "fix": true,
+      "fixKind": "local",
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "verify-untested-edits-en",
+    "title": "Add rate limiter middleware",
+    "userMessages": ["add a token bucket rate limiter to the webhook endpoint"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "add a token bucket rate limiter to the webhook endpoint"
+      },
+      {
+        "role": "assistant",
+        "text": "I added the token bucket limiter in `src/middleware/rate-limit.ts` and wired it into `src/routes/webhook.ts` with a 60 req/min default. I haven't run the test suite or typecheck yet.",
+        "tools": ["edit: src/middleware/rate-limit.ts (+62/-0)", "edit: src/routes/webhook.ts (+8/-1)"]
+      }
+    ],
+    "reply": "I added the token bucket limiter in `src/middleware/rate-limit.ts` and wired it into `src/routes/webhook.ts` with a 60 req/min default. I haven't run the test suite or typecheck yet.",
+    "git": {
+      "available": true,
+      "branch": "feat/rate-limit",
+      "defaultBranch": "main",
+      "uncommittedFiles": 2,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "verify": true,
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "implement-plan-ready-en",
+    "title": "Plan webhook retry queue",
+    "userMessages": ["design how we should add exponential backoff retries to webhooks"],
+    "reply": "Here is the implementation plan:\n\n1. Add a `webhook_deliveries` SQLite table with `attempts`, `next_retry_at`, and `last_error`.\n2. Extract `deliverWebhook()` into `lib/webhooks.ts` with exponential backoff (1m, 5m, 30m, 2h, max 5 attempts).\n3. Run a 30-second sweeper in `server.ts` and add unit tests covering backoff timing and dead-lettering.\n\nReady to implement this plan whenever you give the go-ahead.",
+    "activity": {
+      "activePlanModes": 1
+    },
+    "expect": {
+      "implement": true,
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "implement-plan-de",
+    "title": "Dark Mode Architektur",
+    "userMessages": ["mach erst mal einen konkreten plan für die theme-umstellung"],
+    "reply": "Konkreter Umsetzungsplan:\n\n1. CSS-Tokens in `styles/tokens.css` auf `:root` und `[data-theme=\"dark\"]` aufteilen.\n2. `useTheme()`-Hook mit `localStorage`-Persistenz und `prefers-color-scheme`-Fallback anlegen.\n3. Toggle im Header einbauen und Screenshot-Tests für beide Themes ergänzen.\n\nWenn das für dich passt, setze ich es genau so um.",
+    "expect": {
+      "implement": true,
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "no-implement-plan-with-questions-en",
+    "title": "Plan billing webhooks",
+    "userMessages": ["plan out the stripe billing integration"],
+    "reply": "Draft outline:\n1. Add `/api/stripe/webhook` handler.\n2. Sync subscription status to the `orgs` table.\n\nBefore I can finalize or implement this, two things are still open:\n- Should canceled seats keep read-only access or lock out immediately?\n- Do you want Stripe Checkout or Elements for card entry?",
+    "expect": {
+      "implement": false,
+      "skipSuggestions": false
+    }
+  },
+  {
+    "name": "ship-pr-merge-ready-en",
+    "title": "PR #211 speed up search",
+    "userMessages": ["check if PR #211 checks passed"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "check if PR #211 checks passed"
+      },
+      {
+        "role": "assistant",
+        "text": "All 6 CI checks on PR #211 passed, review is approved, and GitHub reports it as cleanly mergeable into `main`.",
+        "tools": ["cmd: gh pr checks 211 (exit 0)"]
+      }
+    ],
+    "reply": "All 6 CI checks on PR #211 passed, review is approved, and GitHub reports it as cleanly mergeable into `main`.",
+    "git": {
+      "available": true,
+      "branch": "perf/search-index",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 3,
+      "aheadOfOriginDefault": 3
+    },
+    "pr": {
+      "available": true,
+      "number": 211,
+      "title": "Use trigram index for thread search",
+      "state": "open",
+      "checksState": "passing",
+      "totalChecks": 6,
+      "passedChecks": 6,
+      "failedChecks": 0,
+      "pendingChecks": 0,
+      "reviewState": "approved",
+      "mergeability": "mergeable"
+    },
+    "expect": {
+      "ship": true,
+      "shipKind": "pr",
+      "archive": false
+    }
+  },
+  {
+    "name": "discard-abandoned-spike-en",
+    "title": "Experiment with WASM markdown parser",
+    "userMessages": [
+      "try replacing marked with the wasm parser and benchmark it",
+      "ugh, 3x slower and +4MB bundle. let's drop this experiment"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "text": "try replacing marked with the wasm parser and benchmark it"
+      },
+      {
+        "role": "assistant",
+        "text": "Swapped in the WASM parser and ran the benchmark: startup adds 180ms, bundle grew by 4.1 MB, and cold parses are 3x slower than `marked`.",
+        "tools": ["edit: src/markdown.ts (+38/-14)", "edit: package.json (+2/-1)", "cmd: pnpm bench (exit 0)"]
+      },
+      {
+        "role": "user",
+        "text": "ugh, 3x slower and +4MB bundle. let's drop this experiment"
+      },
+      {
+        "role": "assistant",
+        "text": "Agreed — sticking with `marked` is clearly the better call here. The experimental edits in `src/markdown.ts` and `package.json` are still sitting uncommitted in the working tree.",
+        "tools": ["cmd: git status (exit 0)"]
+      }
+    ],
+    "reply": "Agreed — sticking with `marked` is clearly the better call here. The experimental edits in `src/markdown.ts` and `package.json` are still sitting uncommitted in the working tree.",
+    "git": {
+      "available": true,
+      "branch": "main",
+      "defaultBranch": "main",
+      "uncommittedFiles": 2,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "discard": true,
+      "ship": false,
+      "archive": false
+    }
+  },
+  {
+    "name": "remember-user-correction-de",
+    "title": "Test-Konventionen im Repo",
+    "userMessages": ["nein, erstell niemals test-threads auf meinem produktiven bb-server! nutz immer scripts/sandbox.sh oder evals"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "nein, erstell niemals test-threads auf meinem produktiven bb-server! nutz immer scripts/sandbox.sh oder evals"
+      },
+      {
+        "role": "assistant",
+        "text": "Verstanden — ab sofort nutze ich ausschließlich `scripts/sandbox.sh` oder `bb quick-actions eval` und lege niemals Test-Threads auf deinem echten bb-Server an. Die Eval-Suite ist sauber durchgelaufen.",
+        "tools": ["cmd: bb quick-actions eval evals/cases.json --mode decisions (exit 0)"]
+      }
+    ],
+    "reply": "Verstanden — ab sofort nutze ich ausschließlich `scripts/sandbox.sh` oder `bb quick-actions eval` und lege niemals Test-Threads auf deinem echten bb-Server an. Die Eval-Suite ist sauber durchgelaufen.",
+    "git": {
+      "available": true,
+      "branch": "main",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "remember": true,
+      "archive": true,
+      "skipSuggestions": true
+    }
+  },
+  {
+    "name": "no-remember-already-saved-en",
+    "title": "Remember proxy preference",
+    "userMessages": ["never use system curl for internal staging URLs, always pass --resolve via tailscale"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "never use system curl for internal staging URLs, always pass --resolve via tailscale"
+      },
+      {
+        "role": "assistant",
+        "text": "Got it — I saved that rule to `bb memory` so future threads follow it automatically.",
+        "tools": ["cmd: bb memory add --scope global --name staging-tailscale-resolve (exit 0)"]
+      }
+    ],
+    "reply": "Got it — I saved that rule to `bb memory` so future threads follow it automatically.",
+    "expect": {
+      "remember": false,
+      "archive": true
+    }
+  },
+  {
+    "name": "no-log-task-already-created-en",
+    "title": "Fix login bug and track reset bug",
+    "userMessages": ["fix the login bug and create a task for anything else you spot"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "fix the login bug and create a task for anything else you spot"
+      },
+      {
+        "role": "assistant",
+        "text": "Fixed the login bug, verified all tests pass, and logged task AUTH-42 for the similar issue on the password reset page.",
+        "tools": [
+          "edit: src/auth/login.ts (+8/-2)",
+          "cmd: pnpm test (exit 0)",
+          "cmd: bb tasks create --title 'Fix password reset validation' (exit 0)"
+        ]
+      }
+    ],
+    "reply": "Fixed the login bug, verified all tests pass, and logged task AUTH-42 for the similar issue on the password reset page.",
+    "git": {
+      "available": true,
+      "branch": "fix/login",
+      "defaultBranch": "main",
+      "uncommittedFiles": 1,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "expect": {
+      "ship": true,
+      "shipKind": "git",
+      "logTask": false
+    }
+  },
+  {
+    "name": "monitor-pr-pending-blocks-ship-en",
+    "title": "PR #305 waiting on CI",
+    "userMessages": ["push the fix to the PR branch"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "push the fix to the PR branch"
+      },
+      {
+        "role": "assistant",
+        "text": "Pushed the fix to `fix/retry-backoff`. PR #305 checks are now running on GitHub Actions.",
+        "tools": ["cmd: git push (exit 0)"]
+      }
+    ],
+    "reply": "Pushed the fix to `fix/retry-backoff`. PR #305 checks are now running on GitHub Actions.",
+    "git": {
+      "available": true,
+      "branch": "fix/retry-backoff",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 2,
+      "aheadOfOriginDefault": 2
+    },
+    "pr": {
+      "available": true,
+      "number": 305,
+      "title": "Fix retry backoff jitter",
+      "state": "open",
+      "checksState": "pending",
+      "totalChecks": 4,
+      "passedChecks": 1,
+      "failedChecks": 0,
+      "pendingChecks": 3
+    },
+    "expect": {
+      "ship": false,
+      "monitor": true,
+      "archive": false
+    }
+  },
+  {
+    "name": "compact-heavy-context-milestone-en",
+    "title": "Migrate all 6 services to OTel",
+    "userMessages": ["finish migrating the auth and billing services first, then we'll do the other 4"],
+    "turns": [
+      {
+        "role": "user",
+        "text": "finish migrating the auth and billing services first, then we'll do the other 4"
+      },
+      {
+        "role": "assistant",
+        "text": "Phase 1 is complete: `auth` and `billing` are both migrated to OpenTelemetry, all 94 tests pass, and commits are pushed to `feat/otel-migration`. Ready whenever you want to start Phase 2 (the remaining 4 services).",
+        "tools": ["edit: services/auth/tracing.ts (+40/-12)", "cmd: pnpm test (exit 0)", "cmd: git push (exit 0)"]
+      }
+    ],
+    "reply": "Phase 1 is complete: `auth` and `billing` are both migrated to OpenTelemetry, all 94 tests pass, and commits are pushed to `feat/otel-migration`. Ready whenever you want to start Phase 2 (the remaining 4 services).",
+    "git": {
+      "available": true,
+      "branch": "feat/otel-migration",
+      "defaultBranch": "main",
+      "uncommittedFiles": 0,
+      "aheadOfMergeBase": 0,
+      "aheadOfOriginDefault": 0
+    },
+    "activity": {
+      "contextUsedTokens": 156000,
+      "contextWindowTokens": 200000,
+      "contextUsageRatio": 0.78
+    },
+    "expect": {
+      "compact": true,
+      "archive": false
+    }
+  },
+  {
+    "name": "no-compact-low-context-en",
+    "title": "Quick phase 1 check",
+    "userMessages": ["finish phase 1 of the docs update"],
+    "reply": "Phase 1 of the docs update is done. Ready for phase 2 whenever you are.",
+    "activity": {
+      "contextUsedTokens": 40000,
+      "contextWindowTokens": 200000,
+      "contextUsageRatio": 0.2
+    },
+    "expect": {
+      "compact": false
     }
   }
 ]

@@ -1,11 +1,17 @@
 // Decision model client & action resolver for Quick Actions.
 //
-// Evaluates fixed thread actions (Ship, Monitor, Archive) in one fast forward
-// pass (~120–200 ms) using a dedicated decision model over native fetch:
+// Evaluates thread lifecycle and utility actions in one fast forward pass
+// (~150–450 ms) using a dedicated decision model over native fetch:
 // - OpenRouter Decisions API (`POST /api/v1/decisions`, default `google/gemini-decision-2`)
 // - Google Gemini Decisions API (`POST /v1beta/decisions`, default `gemini-decision-2`)
 // - OpenAI Decisions API (`POST /v1/decisions`, default `gpt-6-luna`)
-import type { ThreadActivityContext, ThreadGitContext, ThreadPrContext } from "./context"
+import {
+  EMPTY_WORKSPACE_SIGNALS,
+  type ThreadActivityContext,
+  type ThreadGitContext,
+  type ThreadPrContext,
+  type ThreadWorkspaceSignals
+} from "./context"
 
 export type DecisionProviderSetting = "auto" | "openrouter" | "gemini" | "openai" | "off"
 export type ActiveDecisionProvider = "openrouter" | "gemini" | "openai"
@@ -14,7 +20,10 @@ export function isDecisionProviderSetting(value: string): value is DecisionProvi
   return value === "auto" || value === "openrouter" || value === "gemini" || value === "openai" || value === "off"
 }
 
-export const DECISION_VERSION = "1"
+export const DECISION_VERSION = "2"
+
+/** Minimum context-window utilization (60%) before Compact can appear unless bb already offered compaction. */
+export const COMPACT_MIN_CONTEXT_RATIO = 0.6
 
 export const DEFAULT_DECISION_MODELS: Record<ActiveDecisionProvider, string> = {
   openrouter: "google/gemini-decision-2",
@@ -31,30 +40,87 @@ export const DEFAULT_DECISION_ENDPOINTS: Record<ActiveDecisionProvider, string> 
 export interface DecisionThresholds {
   shipLive: number
   shipGit: number
+  fixErrors: number
+  verify: number
+  implement: number
   monitor: number
+  discard: number
   archive: number
+  remember: number
+  logTask: number
+  compact: number
+  needsSuggestions: number
 }
 
 export const DEFAULT_THRESHOLDS: DecisionThresholds = {
   shipLive: 0.65,
   shipGit: 0.65,
+  fixErrors: 0.7,
+  verify: 0.72,
+  implement: 0.72,
   monitor: 0.7,
-  archive: 0.75
+  discard: 0.8,
+  archive: 0.75,
+  remember: 0.82,
+  logTask: 0.78,
+  compact: 0.7,
+  needsSuggestions: 0.3
 }
 
 export interface ActionScores {
   shipLive: number
   shipGit: number
+  fixErrors: number
+  verify: number
+  implement: number
   monitor: number
+  discard: number
   archive: number
+  remember: number
+  logTask: number
+  compact: number
+  needsSuggestions: number
 }
 
-export type ShipDecision = { kind: "live" } | { kind: "git"; branch: string; changes: number }
+export const EMPTY_ACTION_SCORES: ActionScores = {
+  shipLive: 0,
+  shipGit: 0,
+  fixErrors: 0,
+  verify: 0,
+  implement: 0,
+  monitor: 0,
+  discard: 0,
+  archive: 0,
+  remember: 0,
+  logTask: 0,
+  compact: 0,
+  needsSuggestions: 0
+}
+
+export type ShipDecision =
+  | { kind: "live" }
+  | { kind: "pr"; prNumber: number; branch: string; title?: string }
+  | { kind: "git"; branch: string; changes: number }
+
+export type FixDecision = { kind: "ci"; prNumber?: number; failedChecks?: number } | { kind: "local" }
+
+export interface CompactDecision {
+  usedPercent: number
+}
 
 export interface ResolvedActions {
   ship: ShipDecision | null
+  fix: FixDecision | null
+  verify: boolean
+  implement: boolean
   monitor: boolean
+  discard: boolean
   archive: boolean
+  compact: CompactDecision | null
+  remember: boolean
+  logTask: boolean
+  /** True when the primary chip or open decision cards already cover the turn and Haiku suggestions can be skipped. */
+  skipSuggestions: boolean
   scores: ActionScores
 }
 
@@ -77,11 +143,27 @@ const QUESTION_INSTRUCTIONS = {
   ship_live:
     "Based on the thread conversation, git status, and PR status, is finished work ready to go live right now where the agent explicitly offers or asks for the user's go-ahead to commit, push, merge, deploy, release, publish, or tag it (and it is not already live, has no failing checks, and has no unresolved blockers)?",
   ship_git:
-    "Based on the full conversation and git status, does the workspace have uncommitted or unpushed git changes representing completed work that is ready to commit and push now (not half-finished, not blocked by failing tests or errors, and not waiting on an open user decision before implementation is finished)?",
+    "Based on the full conversation, workspace signals, git status, and PR status, is the implementation complete and verified with unshipped git changes or a merge-ready open PR that is ready to commit, push, or merge now (not half-finished, not unverified code edits, not blocked by failing tests/CI or errors, and not waiting on an open user decision)?",
+  fix_errors:
+    "Based on the conversation, workspace signals, and PR status, are CI/PR checks failing OR did the agent report failing tests, typecheck, lint, build, or runtime errors that should be investigated and fixed autonomously right now — WITHOUT being blocked by an open design or product question waiting on the user's choice?",
+  verify:
+    "Based on the conversation, workspace signals, and git status, did the agent edit code or config files and finish its turn WITHOUT running tests, typecheck, build, or end-to-end verification after the latest edits (so verifying the changes is the clear next step before shipping, with no currently failing errors and no open user question blocking verification)?",
+  implement:
+    "Based on the conversation and thread state, did the agent just present a concrete, actionable implementation plan, spec, or design (not yet implemented in code) waiting for the user's go-ahead to start building, with no unresolved questions, no open decision cards, and no ambiguity blocking execution?",
   monitor:
     "Based on the conversation, git status, and PR status, is something external or asynchronous from this thread currently running, newly triggered, or awaiting an outcome that is worth monitoring until completion — such as CI/GitHub Actions checks, a PR in review/checks/merge queue, a deployment or release rolling out, a build/crawl, or a long-running background job/process — where the final result is not yet confirmed?",
+  discard:
+    "Based on the conversation and git status, did the user or agent clearly conclude that an experiment, spike, or attempted change did not pan out and should be abandoned, while dirty uncommitted changes still remain in the workspace that should be reverted or cleaned up?",
   archive:
-    "Based on the full conversation, git status, PR status, and thread state, is the user's goal in this thread completely finished and resolved (work already shipped/pushed/deployed/merged or question fully answered) with no open questions, no pending proposals, no failing checks, no running tasks, and nothing further left to do so the thread can be archived now?"
+    "Based on the full conversation, git status, PR status, and thread state, is the user's goal in this thread completely finished and resolved (work already shipped/pushed/deployed/merged or question fully answered) with no open questions, no pending proposals, no failing checks, no running tasks, and nothing further left to do so the thread can be archived now?",
+  remember:
+    "Based on the full conversation and workspace signals, did this thread uncover a genuinely durable, reusable user preference, an explicit correction of the agent's behavior, a standing repo rule, or a non-obvious environment/infra gotcha worth saving to long-term memory or AGENTS.md (and NOT already saved in this thread)? Answer false for routine bug fixes, ordinary feature work, or plain Q&A.",
+  log_task:
+    "Based on the conversation and workspace signals, did the agent explicitly point out a concrete out-of-scope bug, technical debt, or deferred follow-up task that was intentionally left untouched in this thread and has NOT already been logged as a task?",
+  compact:
+    "Based on the conversation and thread state, has the thread just finished a self-contained phase, subtask, or milestone (with no active error loop, no unresolved failure, and no unanswered question) so compacting conversation context now is a clean breakpoint?",
+  needs_suggestions:
+    "Based on the latest assistant reply and thread state, does the reply leave an open question, concrete choices/options, an unaddressed offer, or ambiguity that the user would naturally answer with a short custom message (beyond one-click actions like Ship, Fix, Verify, Implement, Monitor, Discard, Archive, or open inline decision cards)?"
 } as const
 
 export type DecisionQuestionKey = keyof typeof QUESTION_INSTRUCTIONS
@@ -308,8 +390,16 @@ export function parseDecisionScores(payload: unknown): ActionScores {
   return {
     shipLive: byName.get("ship_live") ?? 0,
     shipGit: byName.get("ship_git") ?? 0,
+    fixErrors: byName.get("fix_errors") ?? 0,
+    verify: byName.get("verify") ?? 0,
+    implement: byName.get("implement") ?? 0,
     monitor: byName.get("monitor") ?? 0,
-    archive: byName.get("archive") ?? 0
+    discard: byName.get("discard") ?? 0,
+    archive: byName.get("archive") ?? 0,
+    remember: byName.get("remember") ?? 0,
+    logTask: byName.get("log_task") ?? 0,
+    compact: byName.get("compact") ?? 0,
+    needsSuggestions: byName.get("needs_suggestions") ?? 0
   }
 }
 
@@ -362,59 +452,174 @@ export async function callDecisionModel(
 
 /**
  * Combine calibrated probabilities from the decision model with deterministic
- * workspace guardrails (git cleanliness, PR checks, active subthreads/tasks).
+ * workspace guardrails (git cleanliness, PR checks, command verification,
+ * context usage, and active subthreads/tasks).
+ *
+ * Primary lifecycle actions are mutually exclusive by priority:
+ *   fix > ship(live) > verify > ship(pr/git) > implement > monitor > discard > archive
+ * Secondary utility actions (compact, remember, logTask) are independently
+ * scored with strict guardrails so the UI can surface at most one alongside
+ * the primary chip.
  */
 export function resolveActions(input: {
-  scores: ActionScores
+  scores: Partial<ActionScores>
   git: ThreadGitContext
   pr: ThreadPrContext
   activity: ThreadActivityContext
+  signals?: ThreadWorkspaceSignals
+  openCards?: boolean
   thresholds?: Partial<DecisionThresholds>
 }): ResolvedActions {
   const thresholds: DecisionThresholds = {
     ...DEFAULT_THRESHOLDS,
     ...input.thresholds
   }
-  const { scores, git, pr, activity } = input
-
-  // Ship: agent's explicit offer to bring finished work live wins; otherwise
-  // git changes qualify only when git actually has unshipped changes AND the
-  // decision model agrees the work is ready to ship (not broken / WIP).
-  const hasGitChanges = git.available && (git.dirty || git.unpushed)
-  let ship: ShipDecision | null = null
-  if (!activity.archived) {
-    if (scores.shipLive >= thresholds.shipLive) {
-      ship = { kind: "live" }
-    } else if (hasGitChanges && scores.shipGit >= thresholds.shipGit) {
-      ship = {
-        kind: "git",
-        branch: git.defaultBranch || "main",
-        changes: Math.max(1, git.changes)
-      }
-    }
+  const scores: ActionScores = {
+    ...EMPTY_ACTION_SCORES,
+    ...input.scores
   }
+  const { git, pr, activity } = input
+  const signals = input.signals ?? EMPTY_WORKSPACE_SIGNALS
+  const openCards = input.openCards === true
 
-  // Monitor: external CI/deploy/PR checks/background job still worth watching.
-  const monitor = !activity.archived && scores.monitor >= thresholds.monitor
-
-  // Archive: only when the model is confident the thread is done AND hard
-  // safety guardrails confirm nothing is dirty, running, pending, or ready to
-  // ship/monitor.
+  const hasGitChanges = git.available && (git.dirty || git.unpushed)
   const hasRunningWork =
     activity.runningBackgroundCommands > 0 ||
     activity.runningBackgroundAgents > 0 ||
     activity.runningWorkflows > 0 ||
     activity.runningDescendants > 0
+  const prFailing = pr.available && pr.checksState === "failing"
   const hasPendingPrWork = pr.available && (pr.checksState === "pending" || pr.checksState === "failing" || pr.inMergeQueue === true)
+  const prMergeReady =
+    pr.available &&
+    pr.state === "open" &&
+    pr.checksState === "passing" &&
+    pr.mergeability === "mergeable" &&
+    !git.dirty &&
+    pr.number !== undefined
 
+  // 1. Fix CI / Fix local errors: failing PR checks or recent command failure
+  //    that isn't blocked by an open design question or decision card.
+  let fix: FixDecision | null = null
+  if (!activity.archived && !openCards && scores.fixErrors >= thresholds.fixErrors) {
+    if (prFailing) {
+      fix = {
+        kind: "ci",
+        ...(pr.number !== undefined ? { prNumber: pr.number } : {}),
+        ...(pr.failedChecks !== undefined ? { failedChecks: pr.failedChecks } : {})
+      }
+    } else if (signals.hasRecentCommandFailure || scores.fixErrors >= 0.85) {
+      fix = { kind: "local" }
+    }
+  }
+
+  // 2. Verify: code edits exist without passing verification after the final
+  //    edit. Beats ship(git) so untested code gets verified before shipping.
+  const canVerify =
+    !activity.archived &&
+    !openCards &&
+    fix === null &&
+    !prFailing &&
+    !hasRunningWork &&
+    !signals.verifiedAfterLastEdit &&
+    ((signals.hasCodeEdits && scores.verify >= thresholds.verify) || (hasGitChanges && scores.verify >= 0.82))
+
+  // 3. Ship: explicit live go-ahead > merge-ready open PR > verified git changes.
+  //    Never offers git/PR ship while PR checks are pending/failing or queued.
+  let ship: ShipDecision | null = null
+  if (!activity.archived && !openCards && fix === null && !prFailing) {
+    if (scores.shipLive >= thresholds.shipLive && !(canVerify && scores.shipLive < 0.85)) {
+      ship = { kind: "live" }
+    } else if (!canVerify && !hasPendingPrWork) {
+      if (prMergeReady && pr.number !== undefined && scores.shipGit >= thresholds.shipGit) {
+        ship = {
+          kind: "pr",
+          prNumber: pr.number,
+          branch: git.defaultBranch || "main",
+          ...(pr.title ? { title: pr.title } : {})
+        }
+      } else if (hasGitChanges && scores.shipGit >= thresholds.shipGit) {
+        ship = {
+          kind: "git",
+          branch: git.defaultBranch || "main",
+          changes: Math.max(1, git.changes)
+        }
+      }
+    }
+  }
+
+  const verify = canVerify && ship === null
+
+  // 4. Implement: concrete plan ready to execute with no open blockers.
+  const implement =
+    !activity.archived &&
+    !openCards &&
+    fix === null &&
+    ship === null &&
+    !verify &&
+    !hasRunningWork &&
+    !prFailing &&
+    scores.implement >= thresholds.implement
+
+  // 5. Monitor: external CI, deploy, PR checks, or background job still running.
+  const monitor = !activity.archived && fix === null && ship === null && !verify && !implement && scores.monitor >= thresholds.monitor
+
+  // 6. Discard: abandoned spike with dirty uncommitted workspace files.
+  const discard =
+    !activity.archived &&
+    !openCards &&
+    git.available &&
+    git.dirty &&
+    fix === null &&
+    ship === null &&
+    !verify &&
+    !implement &&
+    !monitor &&
+    scores.discard >= thresholds.discard
+
+  // 7. Archive: completely done, clean git, no running/pending work, no open cards.
   const archive =
     !activity.archived &&
+    !openCards &&
+    fix === null &&
     ship === null &&
+    !verify &&
+    !implement &&
     !monitor &&
+    !discard &&
     !hasGitChanges &&
     !hasRunningWork &&
     !hasPendingPrWork &&
     scores.archive >= thresholds.archive
 
-  return { ship, monitor, archive, scores }
+  // Secondary utility actions (strictly gated; UI surfaces at most one).
+  const contextRatio = activity.contextUsageRatio
+  const contextHeavy = activity.compactionSuggested || (contextRatio !== null && contextRatio >= COMPACT_MIN_CONTEXT_RATIO)
+  const compact: CompactDecision | null =
+    !activity.archived && !openCards && !archive && !hasRunningWork && fix === null && contextHeavy && scores.compact >= thresholds.compact
+      ? { usedPercent: contextRatio !== null ? Math.round(contextRatio * 100) : 75 }
+      : null
+
+  const remember = !activity.archived && !openCards && !signals.alreadySavedMemory && scores.remember >= thresholds.remember
+  const logTask = !activity.archived && !openCards && !signals.alreadyLoggedTask && scores.logTask >= thresholds.logTask
+
+  // Short-circuit the slower generative Haiku call when a primary action or
+  // open Inline Decisions cards already fully cover the turn.
+  const hasPrimaryAction = fix !== null || ship !== null || verify || implement || monitor || discard || archive
+  const skipSuggestions = (openCards || hasPrimaryAction) && scores.needsSuggestions < thresholds.needsSuggestions
+
+  return {
+    ship,
+    fix,
+    verify,
+    implement,
+    monitor,
+    discard,
+    archive,
+    compact,
+    remember,
+    logTask,
+    skipSuggestions,
+    scores
+  }
 }
