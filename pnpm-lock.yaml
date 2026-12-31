@@ -194,8 +194,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@get-bb/plugin-sdk':
-        specifier: 0.6.321
-        version: 0.6.321(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@12.11.1)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)
+        specifier: 0.6.348
+        version: 0.6.348(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@12.11.1)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)
       '@pierre/diffs':
         specifier: ~1.2.12
         version: 1.2.12(@shikijs/themes@4.6.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -310,8 +310,8 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@get-bb/plugin-sdk@0.6.321':
-    resolution: {integrity: sha512-dMjl4gqA5wBkAhnb2dSPDBpAzPfy8k4kSKb1Whg29EYBGBkgXfAip/IvohJb6qtsiG5rpb6ZNkgMK+mNWE7SOw==}
+  '@get-bb/plugin-sdk@0.6.348':
+    resolution: {integrity: sha512-DQT1PcCFY1HuktS1pHV8l5JVCG9qXddQD+mHYWIyjdpNX/8UkKU+RUsU0w8dZPIyJ6KxGA+QtPBcz72SDnjrBw==}
     peerDependencies:
       '@testing-library/react': ^16.3.2
       '@types/better-sqlite3': ^7.6.12 || ^9.6.0
@@ -2261,7 +2261,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@get-bb/plugin-sdk@0.6.321(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@12.11.1)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)':
+  '@get-bb/plugin-sdk@0.6.348(@types/better-sqlite3@7.6.13)(@types/react@19.3.4)(better-sqlite3@12.11.1)(cron-parser@5.10.7)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)':
     dependencies:
       '@tanstack/react-query': 5.108.7(@types/react@19.3.4)(react@19.3.1)
       '@valibot/to-json-schema': 1.8.1(valibot@1.6.0(typescript@7.0.2))

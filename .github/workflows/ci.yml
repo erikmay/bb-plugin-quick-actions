@@ -29,4 +29,4 @@ jobs:
       - name: Build plugin bundle
         env:
           npm_config_ignore_scripts: "true"
-        run: npx --yes --package=bb-app@0.52.0 bb plugin build
+        run: npx --yes --package=bb-app@0.52.1 bb plugin build
